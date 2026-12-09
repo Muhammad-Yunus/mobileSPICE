@@ -3,7 +3,10 @@ package com.example.ui.theme
 import androidx.compose.ui.graphics.Color
 
 // Matte Dark Charcoal Surfaces (matched to reference mockup)
-val MatteBackground = Color(0xFF131417)
+val MatteBackground = Color(0xFF141519)
+val SchematicBgTop = Color(0xFF16171B)
+val SchematicBgMid = Color(0xFF1E2025)
+val SchematicBgBottom = Color(0xFF141518)
 val MatteSurface = Color(0xFF1C1E22)
 val MatteSurfaceElevated = Color(0xFF24272D)
 val FrostedCardTop = Color(0xFF31353E)
@@ -32,20 +35,26 @@ val RibbonBottom = Color(0xFF1D1F24)
 val RibbonBorder = Color(0xFF3A3E47)
 val RibbonRingBg = Color(0xFF17191D)
 val RibbonDivider = Color(0xFF32363E)
-val ProbeCardTop = Color(0xFF262930)
-val ProbeCardBorder = Color(0xFF32363F)
-val ProbeCardText = Color(0xFFE5E7EB)
-val ProbeReferenceDot = Color(0xFF7D828C)
+val ProbeCardTop = Color(0xFF282B32)
+val ProbeCardBottom = Color(0xFF1E2026)
+val ProbeCardBorder = Color(0xFF333740)
+val ProbeCardBorderTop = Color(0xFF414652)
+val ProbeCardBorderBottom = Color(0xFF282B32)
+val ProbeCardText = Color(0xFFECEEF2)
+val ProbeReferenceDot = Color(0xFF838894)
 
 // Curved Bottom Dock Tokens
-val DockSurface = Color(0xFF0E0F12)
-val DockContour = Color(0xFF2B2E36)
-val DockHalo = Color(0xFF23262D)
-val DockIconMuted = Color(0xFF6E737D)
+val DockSurfaceTop = Color(0xFF111216)
+val DockSurface = Color(0xFF0C0D10)
+val DockDomeTop = Color(0xFF1A1C22)
+val DockDomeBottom = Color(0xFF0C0D10)
+val DockContour = Color(0xFF2E323B)
+val DockHalo = Color(0xFF22252C)
+val DockIconMuted = Color(0xFF60646E)
 
 // Primary Coral-Orange CTA Gradient
-val CoralStart = Color(0xFFFF7250)
-val CoralEnd = Color(0xFFE34429)
+val CoralStart = Color(0xFFFF7852)
+val CoralEnd = Color(0xFFE03F24)
 
 // Typography Colors
 val TextPrimary = Color(0xFFF8F9FA)

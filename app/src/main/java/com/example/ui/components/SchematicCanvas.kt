@@ -34,8 +34,11 @@ import com.example.model.GridPoint
 import com.example.ui.theme.CoralStart
 import com.example.ui.theme.MatteBackground
 import com.example.ui.theme.MatteBorderSubtle
+import com.example.ui.theme.ProbeCoralRed
 import com.example.ui.theme.ProbeMutedViolet
+import com.example.ui.theme.ProbeSageGreen
 import com.example.ui.theme.ProbeWarmAmber
+import com.example.ui.theme.SchematicBgMid
 import com.example.ui.theme.SchematicLabelText
 import com.example.ui.theme.SchematicSymbolStroke
 import com.example.ui.theme.SchematicWire
@@ -85,17 +88,23 @@ fun SchematicCanvas(
             }
         }
         minGX = (allX.minOrNull() ?: 0) - 2
-        maxGX = (allX.maxOrNull() ?: 16) + 2
+        maxGX = (allX.maxOrNull() ?: 16) + if (circuit.id == "rlc_sine_response" || circuit.id == "rlc_square_response") 7 else 2
         minGY = (allY.minOrNull() ?: 0) - 2
         maxGY = (allY.maxOrNull() ?: 12) + 2
     }
     val spanX = max(12, maxGX - minGX)
     val spanY = max(10, maxGY - minGY)
+    val useIecStyle = circuit.id in setOf(
+        "zero_crossing_detector",
+        "rlc_sine_response",
+        "rlc_square_response",
+        "voltage_multiplier"
+    )
 
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
-            .background(MatteBackground)
+            .background(if (isManualEditMode) MatteBackground.copy(alpha = 0.55f) else Color.Transparent)
             .border(
                 width = if (isManualEditMode) 1.dp else 0.dp,
                 color = if (isManualEditMode) MatteBorderSubtle else Color.Transparent,
@@ -194,13 +203,26 @@ fun SchematicCanvas(
                 }
             }
 
-            // Track conductor degree at component pins and wire endpoints for solder junction dots
-            val pointDegree = HashMap<GridPoint, Int>()
-            for ((_, gp) in pinGridLookup) {
-                pointDegree[gp] = 1 // Component lead itself
+            // Track orthogonal conductor directions at vertices (pins, endpoints, corners) for crisp solder dots
+            // Directions: 0 = +x (Right), 1 = -x (Left), 2 = +y (Down), 3 = -y (Up)
+            val dirsAt = HashMap<GridPoint, MutableSet<Int>>()
+            val junctionVertices = HashSet<GridPoint>()
+            fun addDir(gp: GridPoint, dir: Int) {
+                dirsAt.getOrPut(gp) { HashSet(4) }.add(dir)
             }
-            fun addWireEndpoint(pt: GridPoint) {
-                pointDegree[pt] = (pointDegree[pt] ?: 0) + 1
+            fun dirBetween(from: GridPoint, to: GridPoint): Int? = when {
+                to.x > from.x -> 0
+                to.x < from.x -> 1
+                to.y > from.y -> 2
+                to.y < from.y -> 3
+                else -> null
+            }
+            for (comp in circuit.components) {
+                for ((pinName, gp) in comp.getPinGridPositions()) {
+                    junctionVertices.add(gp)
+                    val leadDir = componentPinInternalDir(comp, pinName, gp)
+                    if (leadDir != null) addDir(gp, leadDir)
+                }
             }
 
             // Draw clean orthogonal schematic wires (explicit waypoints or obstacle-avoiding L/Z route)
@@ -209,8 +231,6 @@ fun SchematicCanvas(
                 val g1 = pinGridLookup[PinRef(wire.fromCompId, wire.fromPin)] ?: continue
                 val g2 = pinGridLookup[PinRef(wire.toCompId, wire.toPin)] ?: continue
                 if (g1 == g2) continue
-                addWireEndpoint(g1)
-                addWireEndpoint(g2)
 
                 val pts: List<GridPoint> = if (wire.waypoints.isNotEmpty()) {
                     val combined = mutableListOf(g1)
@@ -223,18 +243,47 @@ fun SchematicCanvas(
                     autoRouteOrthogonal(g1, g2, circuit.components)
                 }
 
-                val path = Path()
+                val expandedPts = mutableListOf<GridPoint>()
+                val wireSegments = mutableListOf<Pair<GridPoint, GridPoint>>()
                 pts.forEachIndexed { idx, gp ->
-                    val s = toScreen(gp.x, gp.y)
-                    if (idx == 0) path.moveTo(s.x, s.y)
-                    else {
+                    if (idx == 0) {
+                        expandedPts.add(gp)
+                    } else {
                         val prev = pts[idx - 1]
-                        val ps = toScreen(prev.x, prev.y)
                         if (prev.x != gp.x && prev.y != gp.y) {
-                            path.lineTo(s.x, ps.y)
+                            val corner = GridPoint(gp.x, prev.y)
+                            expandedPts.add(corner)
+                            wireSegments.add(prev to corner)
+                            wireSegments.add(corner to gp)
+                        } else {
+                            wireSegments.add(prev to gp)
                         }
-                        path.lineTo(s.x, s.y)
+                        expandedPts.add(gp)
                     }
+                }
+                junctionVertices.addAll(expandedPts)
+
+                for ((a, b) in wireSegments) {
+                    val fwd = dirBetween(a, b) ?: continue
+                    val rev = dirBetween(b, a) ?: continue
+                    val dx = (b.x - a.x).coerceIn(-1, 1)
+                    val dy = (b.y - a.y).coerceIn(-1, 1)
+                    var cx = a.x
+                    var cy = a.y
+                    while (true) {
+                        val p = GridPoint(cx, cy)
+                        if (p != a) addDir(p, rev)
+                        if (p != b) addDir(p, fwd)
+                        if (cx == b.x && cy == b.y) break
+                        cx += dx
+                        cy += dy
+                    }
+                }
+
+                val path = Path()
+                expandedPts.forEachIndexed { idx, gp ->
+                    val s = toScreen(gp.x, gp.y)
+                    if (idx == 0) path.moveTo(s.x, s.y) else path.lineTo(s.x, s.y)
                 }
                 drawPath(
                     path = path,
@@ -243,9 +292,9 @@ fun SchematicCanvas(
                 )
             }
 
-            // Draw solder junction dots where 3+ conductors meet
-            for ((gp, count) in pointDegree) {
-                if (count >= 3) {
+            // Draw solder junction dots where 3+ distinct conductor directions meet at a vertex
+            for (gp in junctionVertices) {
+                if ((dirsAt[gp]?.size ?: 0) >= 3) {
                     drawCircle(
                         color = SchematicWire,
                         radius = 2.6.dp.toPx(),
@@ -294,6 +343,7 @@ fun SchematicCanvas(
                     center = center,
                     cell = cell,
                     color = strokeColor,
+                    useIecStyle = useIecStyle,
                     labelPaint = labelPaint,
                     icTextPaint = icTextPaint,
                     pinTextPaint = pinTextPaint
@@ -331,6 +381,33 @@ fun SchematicCanvas(
                     radius = 3.6.dp.toPx(),
                     center = pos
                 )
+            }
+
+            // Branch title callouts matching Reference Images 2 & 3 (Resistor / Inductor / Capacitor)
+            if (circuit.id == "rlc_square_response" || circuit.id == "rlc_sine_response") {
+                val branchPaint = android.graphics.Paint().apply {
+                    textSize = 15.sp.toPx()
+                    isAntiAlias = true
+                    isFakeBoldText = true
+                    textAlign = android.graphics.Paint.Align.LEFT
+                }
+                val isSquare = circuit.id == "rlc_square_response"
+                val specs = listOf(
+                    Triple("r1", "Resistor", ProbeSageGreen),
+                    Triple("c1", "Capacitor", if (isSquare) ProbeCoralRed else ProbeWarmAmber),
+                    Triple("l1", "Inductor", if (isSquare) ProbeWarmAmber else ProbeCoralRed)
+                )
+                for ((compId, title, col) in specs) {
+                    val comp = circuit.components.find { it.id == compId } ?: continue
+                    val pos = toScreen(comp.gridX, comp.gridY)
+                    branchPaint.color = col.toArgb()
+                    drawContext.canvas.nativeCanvas.drawText(
+                        title,
+                        pos.x + cell * 2.4f,
+                        pos.y + 5.dp.toPx(),
+                        branchPaint
+                    )
+                }
             }
         }
     }
@@ -376,6 +453,7 @@ private fun DrawScope.drawComponentSymbol(
     center: Offset,
     cell: Float,
     color: Color,
+    useIecStyle: Boolean,
     labelPaint: android.graphics.Paint,
     icTextPaint: android.graphics.Paint,
     pinTextPaint: android.graphics.Paint
@@ -393,21 +471,44 @@ private fun DrawScope.drawComponentSymbol(
 
         ComponentType.RESISTOR -> {
             rotate(rot, center) {
-                val p = Path().apply {
-                    moveTo(center.x - cell * 2f, center.y)
-                    lineTo(center.x - cell * 0.9f, center.y)
-                    lineTo(center.x - cell * 0.65f, center.y - cell * 0.42f)
-                    lineTo(center.x - cell * 0.25f, center.y + cell * 0.42f)
-                    lineTo(center.x + cell * 0.15f, center.y - cell * 0.42f)
-                    lineTo(center.x + cell * 0.55f, center.y + cell * 0.42f)
-                    lineTo(center.x + cell * 0.9f, center.y)
-                    lineTo(center.x + cell * 2f, center.y)
+                if (useIecStyle) {
+                    val boxW = cell * 1.85f
+                    val boxH = cell * 0.72f
+                    drawLine(color, Offset(center.x - cell * 2f, center.y), Offset(center.x - boxW / 2f, center.y), strokeW)
+                    drawLine(color, Offset(center.x + boxW / 2f, center.y), Offset(center.x + cell * 2f, center.y), strokeW)
+                    drawRect(
+                        color = SchematicBgMid,
+                        topLeft = Offset(center.x - boxW / 2f, center.y - boxH / 2f),
+                        size = Size(boxW, boxH)
+                    )
+                    drawRect(
+                        color = color,
+                        topLeft = Offset(center.x - boxW / 2f, center.y - boxH / 2f),
+                        size = Size(boxW, boxH),
+                        style = Stroke(strokeW)
+                    )
+                } else {
+                    val p = Path().apply {
+                        moveTo(center.x - cell * 2f, center.y)
+                        lineTo(center.x - cell * 0.9f, center.y)
+                        lineTo(center.x - cell * 0.65f, center.y - cell * 0.42f)
+                        lineTo(center.x - cell * 0.25f, center.y + cell * 0.42f)
+                        lineTo(center.x + cell * 0.15f, center.y - cell * 0.42f)
+                        lineTo(center.x + cell * 0.55f, center.y + cell * 0.42f)
+                        lineTo(center.x + cell * 0.9f, center.y)
+                        lineTo(center.x + cell * 2f, center.y)
+                    }
+                    drawPath(p, color, style = Stroke(strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round))
                 }
-                drawPath(p, color, style = Stroke(strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
-            val lx = if (comp.rotation % 180 == 0) center.x else center.x + cell * 1.35f
-            val ly = if (comp.rotation % 180 == 0) center.y - cell * 0.65f else center.y + 3.dp.toPx()
-            drawContext.canvas.nativeCanvas.drawText(comp.label, lx, ly, labelPaint)
+            if (comp.rotation % 180 == 0) {
+                labelPaint.textAlign = android.graphics.Paint.Align.CENTER
+                drawContext.canvas.nativeCanvas.drawText(comp.label, center.x, center.y - cell * 0.75f, labelPaint)
+            } else {
+                labelPaint.textAlign = android.graphics.Paint.Align.LEFT
+                drawContext.canvas.nativeCanvas.drawText(comp.label, center.x + cell * 0.62f, center.y + 3.dp.toPx(), labelPaint)
+                labelPaint.textAlign = android.graphics.Paint.Align.CENTER
+            }
         }
 
         ComponentType.CAPACITOR -> {
@@ -417,9 +518,14 @@ private fun DrawScope.drawComponentSymbol(
                 drawLine(color, Offset(center.x - cell * 0.25f, center.y - cell * 0.65f), Offset(center.x - cell * 0.25f, center.y + cell * 0.65f), strokeW * 1.2f)
                 drawLine(color, Offset(center.x + cell * 0.25f, center.y - cell * 0.65f), Offset(center.x + cell * 0.25f, center.y + cell * 0.65f), strokeW * 1.2f)
             }
-            val lx = if (comp.rotation % 180 == 0) center.x else center.x + cell * 1.35f
-            val ly = if (comp.rotation % 180 == 0) center.y - cell * 0.85f else center.y + 3.dp.toPx()
-            drawContext.canvas.nativeCanvas.drawText(comp.label, lx, ly, labelPaint)
+            if (comp.rotation % 180 == 0) {
+                labelPaint.textAlign = android.graphics.Paint.Align.CENTER
+                drawContext.canvas.nativeCanvas.drawText(comp.label, center.x, center.y - cell * 0.85f, labelPaint)
+            } else {
+                labelPaint.textAlign = android.graphics.Paint.Align.LEFT
+                drawContext.canvas.nativeCanvas.drawText(comp.label, center.x + cell * 0.85f, center.y + 3.dp.toPx(), labelPaint)
+                labelPaint.textAlign = android.graphics.Paint.Align.CENTER
+            }
         }
 
         ComponentType.INDUCTOR -> {
@@ -440,18 +546,25 @@ private fun DrawScope.drawComponentSymbol(
                     )
                 }
             }
-            val lx = if (comp.rotation % 180 == 0) center.x else center.x + cell * 1.35f
-            val ly = if (comp.rotation % 180 == 0) center.y - cell * 0.85f else center.y + 3.dp.toPx()
-            drawContext.canvas.nativeCanvas.drawText(comp.label, lx, ly, labelPaint)
+            if (comp.rotation % 180 == 0) {
+                labelPaint.textAlign = android.graphics.Paint.Align.CENTER
+                drawContext.canvas.nativeCanvas.drawText(comp.label, center.x, center.y - cell * 0.85f, labelPaint)
+            } else {
+                labelPaint.textAlign = android.graphics.Paint.Align.LEFT
+                drawContext.canvas.nativeCanvas.drawText(comp.label, center.x + cell * 0.65f, center.y + 3.dp.toPx(), labelPaint)
+                labelPaint.textAlign = android.graphics.Paint.Align.CENTER
+            }
         }
 
         ComponentType.VOLTAGE_DC,
         ComponentType.VOLTAGE_AC,
         ComponentType.VOLTAGE_PULSE -> {
             val r = cell * 0.88f
-            drawLine(color, Offset(center.x, center.y - cell * 2f), Offset(center.x, center.y - r), strokeW)
-            drawLine(color, Offset(center.x, center.y + r), Offset(center.x, center.y + cell * 2f), strokeW)
-            drawCircle(color = MatteBackground, radius = r, center = center)
+            rotate(rot, center) {
+                drawLine(color, Offset(center.x, center.y - cell * 2f), Offset(center.x, center.y - r), strokeW)
+                drawLine(color, Offset(center.x, center.y + r), Offset(center.x, center.y + cell * 2f), strokeW)
+            }
+            drawCircle(color = SchematicBgMid, radius = r, center = center)
             val ringColor = when (comp.type) {
                 ComponentType.VOLTAGE_AC -> CoralStart
                 ComponentType.VOLTAGE_PULSE -> ProbeMutedViolet
@@ -460,9 +573,11 @@ private fun DrawScope.drawComponentSymbol(
             drawCircle(color = ringColor, radius = r, center = center, style = Stroke(strokeW))
             when (comp.type) {
                 ComponentType.VOLTAGE_DC -> {
-                    drawLine(color, Offset(center.x - r * 0.25f, center.y - r * 0.35f), Offset(center.x + r * 0.25f, center.y - r * 0.35f), strokeW)
-                    drawLine(color, Offset(center.x, center.y - r * 0.6f), Offset(center.x, center.y - r * 0.1f), strokeW)
-                    drawLine(color, Offset(center.x - r * 0.25f, center.y + r * 0.35f), Offset(center.x + r * 0.25f, center.y + r * 0.35f), strokeW)
+                    rotate(rot, center) {
+                        drawLine(color, Offset(center.x - r * 0.25f, center.y - r * 0.35f), Offset(center.x + r * 0.25f, center.y - r * 0.35f), strokeW)
+                        drawLine(color, Offset(center.x, center.y - r * 0.6f), Offset(center.x, center.y - r * 0.1f), strokeW)
+                        drawLine(color, Offset(center.x - r * 0.25f, center.y + r * 0.35f), Offset(center.x + r * 0.25f, center.y + r * 0.35f), strokeW)
+                    }
                 }
                 ComponentType.VOLTAGE_AC -> {
                     val wave = Path().apply {
@@ -483,8 +598,16 @@ private fun DrawScope.drawComponentSymbol(
                     }
                     drawPath(pulse, ringColor, style = Stroke(strokeW))
                 }
+                else -> {}
             }
-            drawContext.canvas.nativeCanvas.drawText(comp.label, center.x + cell * 1.45f, center.y + 4.dp.toPx(), labelPaint)
+            if (comp.rotation % 180 != 0) {
+                labelPaint.textAlign = android.graphics.Paint.Align.CENTER
+                drawContext.canvas.nativeCanvas.drawText(comp.label, center.x, center.y - r - 6.dp.toPx(), labelPaint)
+            } else {
+                labelPaint.textAlign = android.graphics.Paint.Align.LEFT
+                drawContext.canvas.nativeCanvas.drawText(comp.label, center.x + r + 5.dp.toPx(), center.y + 3.5.dp.toPx(), labelPaint)
+                labelPaint.textAlign = android.graphics.Paint.Align.CENTER
+            }
         }
 
         ComponentType.DIODE,
@@ -498,6 +621,7 @@ private fun DrawScope.drawComponentSymbol(
                     lineTo(center.x + cell * 0.45f, center.y)
                     close()
                 }
+                drawPath(tri, SchematicBgMid)
                 drawPath(tri, color, style = Stroke(strokeW, join = StrokeJoin.Round))
                 drawLine(color, Offset(center.x + cell * 0.45f, center.y - cell * 0.55f), Offset(center.x + cell * 0.45f, center.y + cell * 0.55f), strokeW)
                 if (comp.type == ComponentType.LED) {
@@ -506,9 +630,16 @@ private fun DrawScope.drawComponentSymbol(
                     drawLine(arrowColor, Offset(center.x + cell * 0.45f, center.y - cell * 0.55f), Offset(center.x + cell * 0.95f, center.y - cell * 1.0f), strokeW * 0.85f)
                 }
             }
-            val lx = if (comp.rotation % 180 == 0) center.x else center.x + cell * 1.25f
-            val ly = if (comp.rotation % 180 == 0) center.y - cell * 0.9f else center.y + 3.dp.toPx()
-            drawContext.canvas.nativeCanvas.drawText(comp.label, lx, ly, labelPaint)
+            if (!useIecStyle || comp.type == ComponentType.LED) {
+                if (comp.rotation % 180 == 0) {
+                    labelPaint.textAlign = android.graphics.Paint.Align.CENTER
+                    drawContext.canvas.nativeCanvas.drawText(comp.label, center.x, center.y - cell * 0.9f, labelPaint)
+                } else {
+                    labelPaint.textAlign = android.graphics.Paint.Align.LEFT
+                    drawContext.canvas.nativeCanvas.drawText(comp.label, center.x + cell * 0.8f, center.y + 3.dp.toPx(), labelPaint)
+                    labelPaint.textAlign = android.graphics.Paint.Align.CENTER
+                }
+            }
         }
 
         ComponentType.OPAMP -> {
@@ -519,7 +650,7 @@ private fun DrawScope.drawComponentSymbol(
                     lineTo(center.x + cell * 1.3f, center.y)
                     close()
                 }
-                drawPath(tri, MatteBackground)
+                drawPath(tri, SchematicBgMid)
                 drawPath(tri, color, style = Stroke(strokeW, join = StrokeJoin.Round))
                 drawLine(color, Offset(center.x - cell * 2f, center.y - cell), Offset(center.x - cell * 1.3f, center.y - cell), strokeW)
                 drawLine(color, Offset(center.x - cell * 2f, center.y + cell), Offset(center.x - cell * 1.3f, center.y + cell), strokeW)
@@ -528,7 +659,12 @@ private fun DrawScope.drawComponentSymbol(
                 drawLine(color, Offset(center.x - cell * 0.875f, center.y - cell * 0.92f), Offset(center.x - cell * 0.875f, center.y - cell * 0.58f), strokeW * 0.8f)
                 drawLine(color, Offset(center.x - cell * 1.05f, center.y + cell * 0.75f), Offset(center.x - cell * 0.7f, center.y + cell * 0.75f), strokeW * 0.8f)
             }
-            drawContext.canvas.nativeCanvas.drawText(comp.label, center.x, center.y - cell * 1.6f, labelPaint)
+            if ((comp.params["gain"] ?: 0.0) >= 50000.0) {
+                pinTextPaint.textAlign = android.graphics.Paint.Align.CENTER
+                drawContext.canvas.nativeCanvas.drawText("100 kV/V", center.x - cell * 0.1f, center.y + 3.dp.toPx(), pinTextPaint)
+            } else {
+                drawContext.canvas.nativeCanvas.drawText(comp.label, center.x, center.y - cell * 1.6f, labelPaint)
+            }
         }
 
         ComponentType.TIMER_555 -> {
@@ -536,14 +672,14 @@ private fun DrawScope.drawComponentSymbol(
             val h = cell * 4.4f
             val left = center.x - w / 2f
             val top = center.y - h / 2f
-            drawRoundRect(MatteBackground, Offset(left, top), Size(w, h), CornerRadius(4.dp.toPx(), 4.dp.toPx()))
+            drawRoundRect(SchematicBgMid, Offset(left, top), Size(w, h), CornerRadius(4.dp.toPx(), 4.dp.toPx()))
             drawRoundRect(color, Offset(left, top), Size(w, h), CornerRadius(4.dp.toPx(), 4.dp.toPx()), style = Stroke(strokeW))
             drawLine(color, Offset(center.x, center.y - cell * 3f), Offset(center.x, top), strokeW)
             drawLine(color, Offset(center.x, top + h), Offset(center.x, center.y + cell * 3f), strokeW)
             drawLine(color, Offset(center.x - cell * 3f, center.y - cell), Offset(left, center.y - cell), strokeW)
             drawLine(color, Offset(center.x - cell * 3f, center.y), Offset(left, center.y), strokeW)
             drawLine(color, Offset(center.x - cell * 3f, center.y + cell), Offset(left - 3.dp.toPx(), center.y + cell), strokeW)
-            drawCircle(color = MatteBackground, radius = 2.6.dp.toPx(), center = Offset(left - 2.6.dp.toPx(), center.y + cell))
+            drawCircle(color = SchematicBgMid, radius = 2.6.dp.toPx(), center = Offset(left - 2.6.dp.toPx(), center.y + cell))
             drawCircle(color = color, radius = 2.6.dp.toPx(), center = Offset(left - 2.6.dp.toPx(), center.y + cell), style = Stroke(strokeW * 0.85f))
             drawLine(color, Offset(left + w, center.y), Offset(center.x + cell * 3f, center.y), strokeW)
             drawLine(color, Offset(left + w, center.y - cell * 2f), Offset(center.x + cell * 3f, center.y - cell * 2f), strokeW)
@@ -565,7 +701,7 @@ private fun DrawScope.drawComponentSymbol(
             val h = cell * 3.0f
             val left = center.x - w / 2f
             val top = center.y - h / 2f
-            drawRoundRect(MatteBackground, Offset(left, top), Size(w, h), CornerRadius(6.dp.toPx(), 6.dp.toPx()))
+            drawRoundRect(SchematicBgMid, Offset(left, top), Size(w, h), CornerRadius(6.dp.toPx(), 6.dp.toPx()))
             drawRoundRect(color, Offset(left, top), Size(w, h), CornerRadius(6.dp.toPx(), 6.dp.toPx()), style = Stroke(strokeW))
             drawLine(color, Offset(center.x - cell * 2f, center.y - cell), Offset(left, center.y - cell), strokeW)
             drawLine(color, Offset(center.x - cell * 2f, center.y + cell), Offset(left, center.y + cell), strokeW)
@@ -581,7 +717,7 @@ private fun DrawScope.drawComponentSymbol(
             val h = cell * 3.2f
             val left = center.x - w / 2f
             val top = center.y - h / 2f
-            drawRoundRect(MatteBackground, Offset(left, top), Size(w, h), CornerRadius(4.dp.toPx(), 4.dp.toPx()))
+            drawRoundRect(SchematicBgMid, Offset(left, top), Size(w, h), CornerRadius(4.dp.toPx(), 4.dp.toPx()))
             drawRoundRect(color, Offset(left, top), Size(w, h), CornerRadius(4.dp.toPx(), 4.dp.toPx()), style = Stroke(strokeW))
             drawLine(color, Offset(center.x - cell * 2f, center.y - cell), Offset(left, center.y - cell), strokeW)
             drawLine(color, Offset(center.x - cell * 2f, center.y + cell), Offset(left, center.y + cell), strokeW)
@@ -603,7 +739,7 @@ private fun DrawScope.drawComponentSymbol(
 
         ComponentType.NPN_BJT,
         ComponentType.NMOS -> {
-            drawCircle(MatteBackground, cell * 1.1f, center)
+            drawCircle(SchematicBgMid, cell * 1.1f, center)
             drawCircle(color, cell * 1.1f, center, style = Stroke(strokeW))
             drawLine(color, Offset(center.x - cell * 2f, center.y), Offset(center.x - cell * 0.3f, center.y), strokeW)
             drawLine(color, Offset(center.x - cell * 0.3f, center.y - cell * 0.6f), Offset(center.x - cell * 0.3f, center.y + cell * 0.6f), strokeW * 1.3f)
@@ -616,20 +752,101 @@ private fun DrawScope.drawComponentSymbol(
         ComponentType.LOGIC_OR,
         ComponentType.LOGIC_NOT,
         ComponentType.LOGIC_XOR -> {
-            val w = cell * 2.8f
+            val w = cell * 2.6f
             val h = cell * 2.6f
             val left = center.x - w / 2f
             val top = center.y - h / 2f
-            drawRoundRect(MatteBackground, Offset(left, top), Size(w, h), CornerRadius(6.dp.toPx(), 6.dp.toPx()))
-            drawRoundRect(color, Offset(left, top), Size(w, h), CornerRadius(6.dp.toPx(), 6.dp.toPx()), style = Stroke(strokeW))
-            if (comp.type == ComponentType.LOGIC_NOT) {
-                drawLine(color, Offset(center.x - cell * 2f, center.y), Offset(left, center.y), strokeW)
-            } else {
+            if (comp.type == ComponentType.LOGIC_AND) {
+                val gatePath = Path().apply {
+                    moveTo(left, top)
+                    lineTo(center.x, top)
+                    arcTo(
+                        rect = androidx.compose.ui.geometry.Rect(center.x - h / 2f, top, left + w, top + h),
+                        startAngleDegrees = -90f,
+                        sweepAngleDegrees = 180f,
+                        forceMoveTo = false
+                    )
+                    lineTo(left, top + h)
+                    close()
+                }
+                drawPath(gatePath, MatteBackground)
+                drawPath(gatePath, color, style = Stroke(strokeW, join = StrokeJoin.Round))
                 drawLine(color, Offset(center.x - cell * 2f, center.y - cell), Offset(left, center.y - cell), strokeW)
                 drawLine(color, Offset(center.x - cell * 2f, center.y + cell), Offset(left, center.y + cell), strokeW)
+                drawLine(color, Offset(left + w, center.y), Offset(center.x + cell * 2f, center.y), strokeW)
+                drawContext.canvas.nativeCanvas.drawText("&", center.x - cell * 0.1f, center.y + 4.dp.toPx(), icTextPaint)
+            } else {
+                drawRoundRect(MatteBackground, Offset(left, top), Size(w, h), CornerRadius(6.dp.toPx(), 6.dp.toPx()))
+                drawRoundRect(color, Offset(left, top), Size(w, h), CornerRadius(6.dp.toPx(), 6.dp.toPx()), style = Stroke(strokeW))
+                if (comp.type == ComponentType.LOGIC_NOT) {
+                    drawLine(color, Offset(center.x - cell * 2f, center.y), Offset(left, center.y), strokeW)
+                } else {
+                    drawLine(color, Offset(center.x - cell * 2f, center.y - cell), Offset(left, center.y - cell), strokeW)
+                    drawLine(color, Offset(center.x - cell * 2f, center.y + cell), Offset(left, center.y + cell), strokeW)
+                }
+                drawLine(color, Offset(left + w, center.y), Offset(center.x + cell * 2f, center.y), strokeW)
+                drawContext.canvas.nativeCanvas.drawText(comp.type.shortCode, center.x, center.y + 4.dp.toPx(), icTextPaint)
             }
-            drawLine(color, Offset(left + w, center.y), Offset(center.x + cell * 2f, center.y), strokeW)
-            drawContext.canvas.nativeCanvas.drawText(comp.type.shortCode, center.x, center.y + 4.dp.toPx(), icTextPaint)
         }
     }
 }
+
+private fun componentPinInternalDir(comp: CircuitComponent, pinName: String, gp: GridPoint): Int? {
+    val rawVec: Pair<Int, Int> = when (comp.type) {
+        ComponentType.GROUND -> 0 to 1
+        ComponentType.RESISTOR,
+        ComponentType.CAPACITOR,
+        ComponentType.INDUCTOR,
+        ComponentType.DIODE,
+        ComponentType.LED,
+        ComponentType.VOLTAGE_DC,
+        ComponentType.VOLTAGE_AC,
+        ComponentType.VOLTAGE_PULSE -> {
+            val dx = comp.gridX - gp.x
+            val dy = comp.gridY - gp.y
+            return when {
+                abs(dx) >= abs(dy) && dx != 0 -> if (dx > 0) 0 else 1
+                dy != 0 -> if (dy > 0) 2 else 3
+                else -> null
+            }
+        }
+        ComponentType.OPAMP,
+        ComponentType.LOGIC_AND,
+        ComponentType.LOGIC_OR,
+        ComponentType.LOGIC_XOR,
+        ComponentType.LOGIC_NOT -> if (pinName == "out") (-1 to 0) else (1 to 0)
+        ComponentType.DFF -> if (pinName == "q" || pinName == "qbar") (-1 to 0) else (1 to 0)
+        ComponentType.TIMER_555 -> when (pinName) {
+            "vcc" -> 0 to 1
+            "gnd" -> 0 to -1
+            "rst", "out" -> -1 to 0
+            else -> 1 to 0
+        }
+        ComponentType.GILBERT_CELL -> when (pinName) {
+            "vcc" -> 0 to 1
+            "gnd" -> 0 to -1
+            "out" -> -1 to 0
+            else -> 1 to 0
+        }
+        ComponentType.NPN_BJT,
+        ComponentType.NMOS -> when (pinName) {
+            "collector", "drain" -> 0 to 1
+            "emitter", "source" -> 0 to -1
+            else -> 1 to 0
+        }
+    }
+    val (vx, vy) = when (((comp.rotation % 360) + 360) % 360) {
+        90 -> -rawVec.second to rawVec.first
+        180 -> -rawVec.first to -rawVec.second
+        270 -> rawVec.second to -rawVec.first
+        else -> rawVec.first to rawVec.second
+    }
+    return when {
+        vx > 0 -> 0
+        vx < 0 -> 1
+        vy > 0 -> 2
+        vy < 0 -> 3
+        else -> null
+    }
+}
+

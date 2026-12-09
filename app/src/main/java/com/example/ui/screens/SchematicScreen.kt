@@ -10,22 +10,23 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.RotateRight
-import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
@@ -33,7 +34,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WarningAmber
@@ -51,7 +51,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,24 +68,30 @@ import com.example.ui.components.SchematicCanvas
 import com.example.ui.theme.CoralEnd
 import com.example.ui.theme.CoralStart
 import com.example.ui.theme.DockContour
-import com.example.ui.theme.DockHalo
+import com.example.ui.theme.DockDomeTop
 import com.example.ui.theme.DockIconMuted
 import com.example.ui.theme.DockSurface
+import com.example.ui.theme.DockSurfaceTop
 import com.example.ui.theme.DrcErrorRed
 import com.example.ui.theme.DrcPassGreen
 import com.example.ui.theme.DrcWarnAmber
-import com.example.ui.theme.FrostedCardBottom
 import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.MatteBackground
 import com.example.ui.theme.MatteBorder
 import com.example.ui.theme.MatteBorderSubtle
+import com.example.ui.theme.MatteControlBg
+import com.example.ui.theme.MatteControlBorder
 import com.example.ui.theme.MatteSurface
 import com.example.ui.theme.MatteSurfaceElevated
 import com.example.ui.theme.PlusJakartaSansFamily
-import com.example.ui.theme.ProbeCardBorder
+import com.example.ui.theme.ProbeCardBorderBottom
+import com.example.ui.theme.ProbeCardBorderTop
+import com.example.ui.theme.ProbeCardBottom
 import com.example.ui.theme.ProbeCardText
 import com.example.ui.theme.ProbeCardTop
 import com.example.ui.theme.ProbeReferenceDot
+import com.example.ui.theme.SchematicBgBottom
+import com.example.ui.theme.SchematicBgMid
+import com.example.ui.theme.SchematicBgTop
 import com.example.ui.theme.SchematicWireMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -113,65 +122,47 @@ fun SchematicScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MatteBackground)
-            .statusBarsPadding()
-            .navigationBarsPadding()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        SchematicBgTop,
+                        SchematicBgMid,
+                        SchematicBgMid,
+                        SchematicBgBottom
+                    )
+                )
+            )
     ) {
         Column(
             modifier = Modifier.fillMaxSize()
         ) {
-            // Clean Header + Floating Top-Right Coral Squircle matching mockup
-            Box(
+            // Clean Header aligned cleanly alongside the Top-Right Coral Corner Tab
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 14.dp, start = 24.dp, end = 18.dp)
+                    .statusBarsPadding()
+                    .padding(top = 24.dp, start = 24.dp, end = 82.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(end = 74.dp, top = 4.dp)
-                ) {
-                    Text(
-                        text = circuit.name,
-                        fontFamily = PlusJakartaSansFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 30.sp,
-                        lineHeight = 34.sp,
-                        letterSpacing = (-0.5).sp,
-                        color = TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Text(
-                        text = circuit.schematicSubtitle,
-                        fontFamily = PlusJakartaSansFamily,
-                        fontSize = 13.sp,
-                        color = TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                // Floating Coral-Orange Squircle Badge in Top-Right Corner
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(54.dp)
-                        .shadow(12.dp, RoundedCornerShape(16.dp), ambientColor = CoralStart, spotColor = CoralEnd)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Brush.linearGradient(listOf(CoralStart, CoralEnd)))
-                        .testTag("floating_scope_badge")
-                        .clickable(onClick = onSwitchToScope),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ShowChart,
-                        contentDescription = "Switch to Oscilloscope View",
-                        tint = TextPrimary,
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
+                Text(
+                    text = circuit.name,
+                    fontFamily = PlusJakartaSansFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 30.sp,
+                    lineHeight = 34.sp,
+                    letterSpacing = (-0.5).sp,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = circuit.schematicSubtitle,
+                    fontFamily = PlusJakartaSansFamily,
+                    fontSize = 13.sp,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             // Optional Manual Builder Toolbar when Edit Mode is active
@@ -208,17 +199,19 @@ fun SchematicScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Clean Matte Probe Channel Cards matching mockup (colored dash or grey dot, no 3-dot icon)
+            // Clean Matte Probe Channel Cards matching reference mockup
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 val visibleProbes = circuit.probes.take(4)
                 visibleProbes.forEach { probe ->
-                    val isSelected = state.activeProbeSlot == probe.channelIndex
+                    val isSelected = state.isManualEditMode &&
+                        state.builderTool == BuilderTool.PROBE &&
+                        state.activeProbeSlot == probe.channelIndex
                     val readingText = if (!drc.isPass) "BLOCKED" else formatProbeCardReading(circuit, probe, frame)
                     val isReferenceRail = probe.targetCompId in setOf("vcc", "v_sup", "v_cc")
                     ProbeChannelCard(
@@ -231,13 +224,13 @@ fun SchematicScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            // Pulse / Duty / DRC Footer above Curved Bottom Dock matching mockup
+            // Telemetry + Low-Glare Edit & DRC Footer Row above Curved Bottom Dock
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 22.dp),
+                    .padding(horizontal = 24.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -260,109 +253,91 @@ fun SchematicScreen(
                             style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                         )
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
+                    Spacer(modifier = Modifier.width(14.dp))
 
                     when {
                         !drc.isPass || primaryMetric == null -> {
-                            Column {
-                                Text(
-                                    text = "DRC Gate",
-                                    fontFamily = PlusJakartaSansFamily,
-                                    color = TextSecondary,
-                                    fontSize = 11.sp
-                                )
-                                Text(
-                                    text = if (!drc.isPass) "Halted" else "--",
-                                    fontFamily = PlusJakartaSansFamily,
-                                    color = if (!drc.isPass) DrcErrorRed else TextPrimary,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                            FooterMetricColumn(
+                                label = "DRC Gate",
+                                value = if (!drc.isPass) "Halted" else "--",
+                                valueColor = if (!drc.isPass) DrcErrorRed else TextPrimary
+                            )
                         }
                         circuit.id == "led_flasher_555" -> {
-                            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                                Column {
-                                    Text(
-                                        text = "Duty Cycle",
-                                        fontFamily = PlusJakartaSansFamily,
-                                        color = TextSecondary,
-                                        fontSize = 11.sp
-                                    )
-                                    Text(
-                                        text = String.format(java.util.Locale.US, "%.1f%%", primaryMetric.dutyCyclePercent),
-                                        fontFamily = PlusJakartaSansFamily,
-                                        color = TextPrimary,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                Column {
-                                    Text(
-                                        text = "Pulse Width",
-                                        fontFamily = PlusJakartaSansFamily,
-                                        color = TextSecondary,
-                                        fontSize = 11.sp
-                                    )
-                                    Text(
-                                        text = EngineeringFormat.formatTimePeriod(primaryMetric.pulseWidthSec),
-                                        fontFamily = PlusJakartaSansFamily,
-                                        color = TextPrimary,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
+                            Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                                FooterMetricColumn(
+                                    label = "Duty Cycle",
+                                    value = String.format(java.util.Locale.US, "%.1f%%", primaryMetric.dutyCyclePercent)
+                                )
+                                FooterMetricColumn(
+                                    label = "Pulse Width",
+                                    value = EngineeringFormat.formatTimePeriod(primaryMetric.pulseWidthSec)
+                                )
                             }
                         }
                         circuit.id == "am_mod_demod" || circuit.id == "am_gilbert_cell" -> {
                             val mod = circuit.components.find { it.id == "u3" || it.id == "u1" }
                                 ?.params?.get("modIndex") ?: 0.0
-                            Column {
-                                Text("Modulation Depth", fontFamily = PlusJakartaSansFamily, color = TextSecondary, fontSize = 11.sp)
-                                Text("${(mod * 100).toInt()}% m", fontFamily = PlusJakartaSansFamily, color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            val carrierFreq = circuit.components.find { it.id == "v_car" || it.id == "v_rf" }
+                                ?.params?.get("frequency") ?: 0.0
+                            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                                FooterMetricColumn(
+                                    label = "Mod Depth",
+                                    value = "${(mod * 100).toInt()}% m"
+                                )
+                                if (carrierFreq > 0.0) {
+                                    FooterMetricColumn(
+                                        label = "Carrier",
+                                        value = EngineeringFormat.formatFrequency(carrierFreq)
+                                    )
+                                }
                             }
                         }
                         circuit.id == "dff_divider_3stage" -> {
                             val q3 = frame?.metrics?.get(2)?.frequencyHz ?: 0.0
-                            Column {
-                                Text("Pulse frequency", fontFamily = PlusJakartaSansFamily, color = TextSecondary, fontSize = 11.sp)
-                                Text(
-                                    text = if (q3 > 0.05) "${EngineeringFormat.formatFrequency(q3)}  f/8" else "--",
-                                    fontFamily = PlusJakartaSansFamily,
-                                    color = TextPrimary,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold
+                            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                                FooterMetricColumn(label = "Div Ratio", value = "f / 8")
+                                FooterMetricColumn(
+                                    label = "Out Freq",
+                                    value = if (q3 > 0.05) EngineeringFormat.formatFrequency(q3) else "--"
                                 )
                             }
                         }
                         else -> {
-                            Column {
-                                Text("Signal Span", fontFamily = PlusJakartaSansFamily, color = TextSecondary, fontSize = 11.sp)
-                                Text(
-                                    text = EngineeringFormat.formatMeasurement(primaryMetric.peakToPeakV, primaryMetric.mode),
-                                    fontFamily = PlusJakartaSansFamily,
-                                    color = TextPrimary,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold
+                            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                                FooterMetricColumn(
+                                    label = "Signal Span",
+                                    value = EngineeringFormat.formatMeasurement(primaryMetric.peakToPeakV, primaryMetric.mode)
                                 )
+                                if (primaryMetric.frequencyHz > 0.05 && circuit.id != "voltage_multiplier") {
+                                    FooterMetricColumn(
+                                        label = "Frequency",
+                                        value = EngineeringFormat.formatFrequency(primaryMetric.frequencyHz)
+                                    )
+                                } else {
+                                    FooterMetricColumn(
+                                        label = "Peak Out",
+                                        value = EngineeringFormat.formatMeasurement(primaryMetric.maxV, primaryMetric.mode)
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                // Compact Edit Icon + DRC Status Pill
+                // Refined Matte Edit Icon + Discreet DRC Status Pill
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(30.dp)
                             .clip(RoundedCornerShape(9.dp))
-                            .background(if (state.isManualEditMode) CoralStart.copy(alpha = 0.2f) else MatteSurface)
+                            .background(if (state.isManualEditMode) CoralStart.copy(alpha = 0.2f) else MatteControlBg)
                             .border(
                                 1.dp,
-                                if (state.isManualEditMode) CoralStart else MatteBorderSubtle,
+                                if (state.isManualEditMode) CoralStart else MatteControlBorder,
                                 RoundedCornerShape(9.dp)
                             )
                             .testTag("toggle_manual_edit_tab")
@@ -372,27 +347,32 @@ fun SchematicScreen(
                         Icon(
                             imageVector = Icons.Filled.Edit,
                             contentDescription = "Toggle manual schematic edit mode",
-                            tint = if (state.isManualEditMode) CoralStart else TextSecondary,
-                            modifier = Modifier.size(15.dp)
+                            tint = if (state.isManualEditMode) CoralStart else DockIconMuted,
+                            modifier = Modifier.size(14.dp)
                         )
                     }
 
-                    val drcColor = when {
+                    val hasIssues = drc.errorCount > 0 || drc.warningCount > 0
+                    val drcAccent = when {
                         drc.errorCount > 0 -> DrcErrorRed
                         drc.warningCount > 0 -> DrcWarnAmber
                         else -> DrcPassGreen
                     }
                     val drcLabel = when {
-                        drc.errorCount > 0 -> "DRC: ${drc.errorCount} ERR"
-                        drc.warningCount > 0 -> "DRC: ${drc.warningCount} WARN"
-                        else -> "DRC: PASS"
+                        drc.errorCount > 0 -> "DRC ${drc.errorCount}E"
+                        drc.warningCount > 0 -> "DRC ${drc.warningCount}W"
+                        else -> "DRC"
                     }
                     Row(
                         modifier = Modifier
-                            .height(32.dp)
+                            .height(30.dp)
                             .clip(RoundedCornerShape(9.dp))
-                            .background(drcColor.copy(alpha = 0.12f))
-                            .border(1.dp, drcColor.copy(alpha = 0.45f), RoundedCornerShape(9.dp))
+                            .background(if (hasIssues) drcAccent.copy(alpha = 0.14f) else MatteControlBg)
+                            .border(
+                                1.dp,
+                                if (hasIssues) drcAccent.copy(alpha = 0.45f) else MatteControlBorder,
+                                RoundedCornerShape(9.dp)
+                            )
                             .testTag("drc_status_pill")
                             .clickable(onClick = onOpenDrcSheet)
                             .padding(horizontal = 9.dp),
@@ -405,30 +385,98 @@ fun SchematicScreen(
                                 else -> Icons.Filled.CheckCircle
                             },
                             contentDescription = "Open DRC diagnostic report",
-                            tint = drcColor,
-                            modifier = Modifier.size(14.dp)
+                            tint = drcAccent,
+                            modifier = Modifier.size(13.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = drcLabel,
-                            color = drcColor,
+                            color = if (hasIssues) drcAccent else TextSecondary,
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 10.5.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            // Sweeping Curved Bottom Navigation Dock matching mockup
+            // Full-Bleed Sculpted Curved Bottom Navigation Dock matching mockup 100%
             CurvedBottomDock(
                 onLeftSettings = onOpenStatsSheet,
                 onCenterSwitchToScope = onSwitchToScope,
                 onRightLibrary = onOpenRegistrySheet
             )
         }
+
+        // Flush Top-Right Coral-Orange Corner Tab matching mockup 100%
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .shadow(
+                    elevation = 16.dp,
+                    shape = RoundedCornerShape(bottomStart = 24.dp),
+                    ambientColor = CoralEnd,
+                    spotColor = CoralEnd
+                )
+                .clip(RoundedCornerShape(bottomStart = 24.dp))
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(CoralStart, CoralEnd),
+                        start = Offset.Zero,
+                        end = Offset(160f, 200f)
+                    )
+                )
+                .width(64.dp)
+                .testTag("floating_scope_badge")
+                .clickable(onClick = onSwitchToScope)
+                .statusBarsPadding()
+                .height(58.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .size(28.dp)
+                    .semantics { contentDescription = "Switch to Oscilloscope View" }
+            ) {
+                val w = size.width
+                val h = size.height
+                // Stylized sweeping signal crest glyph matching reference mockup
+                val wing = Path().apply {
+                    moveTo(w * 0.14f, h * 0.16f)
+                    cubicTo(w * 0.42f, h * 0.24f, w * 0.56f, h * 0.40f, w * 0.62f, h * 0.56f)
+                    cubicTo(w * 0.72f, h * 0.48f, w * 0.84f, h * 0.48f, w * 0.94f, h * 0.54f)
+                    cubicTo(w * 0.74f, h * 0.56f, w * 0.60f, h * 0.68f, w * 0.44f, h * 0.88f)
+                    cubicTo(w * 0.44f, h * 0.66f, w * 0.36f, h * 0.42f, w * 0.14f, h * 0.16f)
+                    close()
+                }
+                drawPath(wing, color = TextPrimary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FooterMetricColumn(
+    label: String,
+    value: String,
+    valueColor: Color = TextPrimary
+) {
+    Column {
+        Text(
+            text = label,
+            fontFamily = PlusJakartaSansFamily,
+            color = TextSecondary,
+            fontSize = 11.sp
+        )
+        Text(
+            text = value,
+            fontFamily = PlusJakartaSansFamily,
+            color = valueColor,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
 
@@ -577,17 +625,27 @@ private fun ProbeChannelCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(44.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .height(48.dp)
+            .shadow(
+                elevation = 8.dp,
+                shape = RoundedCornerShape(13.dp),
+                ambientColor = Color.Black,
+                spotColor = Color.Black
+            )
+            .clip(RoundedCornerShape(13.dp))
             .background(
                 Brush.verticalGradient(
-                    listOf(ProbeCardTop, FrostedCardBottom)
+                    listOf(ProbeCardTop, ProbeCardBottom)
                 )
             )
             .border(
                 width = 1.dp,
-                color = if (isSelected) probe.color.copy(alpha = 0.65f) else ProbeCardBorder,
-                shape = RoundedCornerShape(12.dp)
+                brush = if (isSelected) {
+                    Brush.verticalGradient(listOf(probe.color.copy(alpha = 0.7f), probe.color.copy(alpha = 0.35f)))
+                } else {
+                    Brush.verticalGradient(listOf(ProbeCardBorderTop, ProbeCardBorderBottom))
+                },
+                shape = RoundedCornerShape(13.dp)
             )
             .testTag("probe_card_ch${probe.channelIndex}")
             .clickable(onClick = onClick)
@@ -618,7 +676,7 @@ private fun ProbeChannelCard(
                 text = probe.name,
                 fontFamily = PlusJakartaSansFamily,
                 color = ProbeCardText,
-                fontSize = 14.sp,
+                fontSize = 14.5.sp,
                 fontWeight = FontWeight.Medium
             )
         }
@@ -626,7 +684,7 @@ private fun ProbeChannelCard(
             text = reading,
             fontFamily = PlusJakartaSansFamily,
             color = TextPrimary,
-            fontSize = 14.sp,
+            fontSize = 14.5.sp,
             fontWeight = FontWeight.Medium
         )
     }
@@ -639,113 +697,204 @@ private fun CurvedBottomDock(
     onRightLibrary: () -> Unit
 ) {
     Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(74.dp)
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        Canvas(
+            modifier = Modifier
+                .matchParentSize()
+        ) {
             val w = size.width
             val h = size.height
-            val domePath = Path().apply {
+            val dockTopH = 74.dp.toPx().coerceAtMost(h)
+            val wingY = dockTopH * 0.42f
+            val peakY = 4.dp.toPx()
+            val cx = w * 0.5f
+            val domeHalfW = minOf(w * 0.21f, 82.dp.toPx())
+
+            val dockPath = Path().apply {
                 moveTo(0f, h)
-                lineTo(0f, h * 0.56f)
-                cubicTo(w * 0.16f, h * 0.54f, w * 0.25f, h * 0.44f, w * 0.31f, h * 0.26f)
-                cubicTo(w * 0.39f, -h * 0.04f, w * 0.61f, -h * 0.04f, w * 0.69f, h * 0.26f)
-                cubicTo(w * 0.75f, h * 0.44f, w * 0.84f, h * 0.54f, w, h * 0.56f)
+                lineTo(0f, wingY)
+                lineTo(cx - domeHalfW, wingY)
+                cubicTo(
+                    cx - domeHalfW * 0.56f, wingY,
+                    cx - domeHalfW * 0.46f, peakY,
+                    cx, peakY
+                )
+                cubicTo(
+                    cx + domeHalfW * 0.46f, peakY,
+                    cx + domeHalfW * 0.56f, wingY,
+                    cx + domeHalfW, wingY
+                )
+                lineTo(w, wingY)
                 lineTo(w, h)
                 close()
             }
-            drawPath(domePath, DockSurface)
 
-            val contourLine = Path().apply {
-                moveTo(0f, h * 0.56f)
-                cubicTo(w * 0.16f, h * 0.54f, w * 0.25f, h * 0.44f, w * 0.31f, h * 0.26f)
-                cubicTo(w * 0.39f, -h * 0.04f, w * 0.61f, -h * 0.04f, w * 0.69f, h * 0.26f)
-                cubicTo(w * 0.75f, h * 0.44f, w * 0.84f, h * 0.54f, w, h * 0.56f)
-            }
-            drawPath(contourLine, DockContour, style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round))
-
-            // Subtle circular recess arc around center dome
-            drawCircle(
-                color = DockHalo,
-                radius = h * 0.58f,
-                center = Offset(w * 0.5f, h * 0.62f),
-                style = Stroke(width = 0.8.dp.toPx())
+            drawPath(
+                path = dockPath,
+                brush = Brush.verticalGradient(
+                    colors = listOf(DockSurfaceTop, DockSurface, DockSurface),
+                    startY = peakY,
+                    endY = dockTopH
+                )
             )
-        }
 
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 36.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .offset(y = 10.dp)
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .testTag("dock_settings_button")
-                    .clickable(onClick = onLeftSettings),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Settings,
-                    contentDescription = "Circuit parameters and settings",
-                    tint = DockIconMuted,
-                    modifier = Modifier.size(20.dp)
+            // Clip inner dome disc & rim arc strictly inside the dock silhouette
+            clipPath(dockPath) {
+                val discRadius = domeHalfW * 0.78f
+                val discCenter = Offset(cx, peakY + discRadius * 0.72f)
+                drawCircle(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(DockDomeTop.copy(alpha = 0.75f), DockSurface),
+                        startY = discCenter.y - discRadius,
+                        endY = discCenter.y + discRadius
+                    ),
+                    radius = discRadius,
+                    center = discCenter
+                )
+                drawCircle(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(DockContour.copy(alpha = 0.55f), Color.Transparent),
+                        startY = discCenter.y - discRadius,
+                        endY = discCenter.y + discRadius * 0.45f
+                    ),
+                    radius = discRadius,
+                    center = discCenter,
+                    style = Stroke(width = 0.9.dp.toPx())
                 )
             }
 
-            // Center white circle with dark downward chevron cutout matching mockup
-            Box(
+            // Whisper-soft top rim highlight over the center dome curve only
+            val domeRim = Path().apply {
+                moveTo(cx - domeHalfW, wingY)
+                cubicTo(
+                    cx - domeHalfW * 0.56f, wingY,
+                    cx - domeHalfW * 0.46f, peakY,
+                    cx, peakY
+                )
+                cubicTo(
+                    cx + domeHalfW * 0.46f, peakY,
+                    cx + domeHalfW * 0.56f, wingY,
+                    cx + domeHalfW, wingY
+                )
+            }
+            drawPath(
+                path = domeRim,
+                brush = Brush.horizontalGradient(
+                    colors = listOf(Color.Transparent, DockContour.copy(alpha = 0.48f), Color.Transparent),
+                    startX = cx - domeHalfW,
+                    endX = cx + domeHalfW
+                ),
+                style = Stroke(width = 0.9.dp.toPx(), cap = StrokeCap.Round)
+            )
+        }
+
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
                 modifier = Modifier
-                    .offset(y = (-2).dp)
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .testTag("dock_mode_switch_button")
-                    .clickable(onClick = onCenterSwitchToScope),
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .height(74.dp)
+                    .padding(horizontal = 36.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(26.dp)
+                        .offset(y = 14.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
-                        .background(TextPrimary),
+                        .testTag("dock_settings_button")
+                        .clickable(onClick = onLeftSettings),
                     contentAlignment = Alignment.Center
                 ) {
-                    Canvas(modifier = Modifier.size(12.dp)) {
-                        val chevron = Path().apply {
-                            moveTo(size.width * 0.14f, size.height * 0.30f)
-                            lineTo(size.width * 0.50f, size.height * 0.72f)
-                            lineTo(size.width * 0.86f, size.height * 0.30f)
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = "Circuit parameters and settings",
+                        tint = DockIconMuted,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                // Center white circle with dark downward chevron cutout matching mockup
+                Box(
+                    modifier = Modifier
+                        .offset(y = 1.dp)
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .testTag("dock_mode_switch_button")
+                        .clickable(onClick = onCenterSwitchToScope),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(27.dp)
+                            .clip(CircleShape)
+                            .background(TextPrimary),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Canvas(modifier = Modifier.size(13.dp)) {
+                            val chevron = Path().apply {
+                                moveTo(size.width * 0.10f, size.height * 0.28f)
+                                lineTo(size.width * 0.50f, size.height * 0.72f)
+                                lineTo(size.width * 0.90f, size.height * 0.28f)
+                            }
+                            drawPath(
+                                path = chevron,
+                                color = DockSurface,
+                                style = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            )
+                        }
+                    }
+                }
+
+                // Right bold side-by-side opposing up/down arrows matching mockup
+                Box(
+                    modifier = Modifier
+                        .offset(y = 14.dp)
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .testTag("dock_library_button")
+                        .clickable(onClick = onRightLibrary)
+                        .semantics { contentDescription = "Open Circuit Registry Library" },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.size(20.dp)) {
+                        val w = size.width
+                        val h = size.height
+                        val sw = 2.3.dp.toPx()
+                        // Left arrow pointing UP
+                        val lx = w * 0.30f
+                        val upPath = Path().apply {
+                            moveTo(lx, h * 0.80f)
+                            lineTo(lx, h * 0.20f)
+                            moveTo(lx - w * 0.16f, h * 0.38f)
+                            lineTo(lx, h * 0.18f)
+                            lineTo(lx + w * 0.16f, h * 0.38f)
                         }
                         drawPath(
-                            path = chevron,
-                            color = DockSurface,
-                            style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            path = upPath,
+                            color = DockIconMuted,
+                            style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+                        // Right arrow pointing DOWN
+                        val rx = w * 0.70f
+                        val downPath = Path().apply {
+                            moveTo(rx, h * 0.20f)
+                            lineTo(rx, h * 0.80f)
+                            moveTo(rx - w * 0.16f, h * 0.62f)
+                            lineTo(rx, h * 0.82f)
+                            lineTo(rx + w * 0.16f, h * 0.62f)
+                        }
+                        drawPath(
+                            path = downPath,
+                            color = DockIconMuted,
+                            style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
                         )
                     }
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .offset(y = 10.dp)
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .testTag("dock_library_button")
-                    .clickable(onClick = onRightLibrary),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.SwapVert,
-                    contentDescription = "Open Circuit Registry Library",
-                    tint = DockIconMuted,
-                    modifier = Modifier.size(21.dp)
-                )
-            }
+            Spacer(modifier = Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
         }
     }
 }

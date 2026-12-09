@@ -204,8 +204,15 @@ class WaveCraftViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun updateComponentParam(compId: String, paramKey: String, newValue: Double) {
         updateActiveCircuit { circuit ->
+            val syncAllSourcesFreq = paramKey == "frequency" &&
+                (circuit.id == "rlc_sine_response" || circuit.id == "rlc_square_response")
+            val syncZcdBias = circuit.id == "zero_crossing_detector" &&
+                compId == "v_p" && paramKey == "voltage"
             val updatedComps = circuit.components.map { c ->
-                if (c.id == compId) {
+                val shouldUpdate = c.id == compId ||
+                    (syncAllSourcesFreq && (c.type == ComponentType.VOLTAGE_AC || c.type == ComponentType.VOLTAGE_PULSE)) ||
+                    (syncZcdBias && c.id == "v_n")
+                if (shouldUpdate) {
                     val newParams = c.params.toMutableMap()
                     newParams[paramKey] = newValue
                     c.copy(params = newParams)

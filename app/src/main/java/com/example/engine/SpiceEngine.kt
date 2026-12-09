@@ -388,9 +388,12 @@ class SpiceEngine {
                             a[nNeg - 1][bCol] -= 1.0
                             a[bCol][nNeg - 1] -= 1.0
                         }
-                        // Tiny series resistance for short-circuit resilience when nPos == nNeg
+                        val rInt = comp.params["rInternal"] ?: 0.0
+                        // Tiny series resistance for short-circuit resilience when nPos == nNeg, or explicit source rInternal
                         if (nPos == nNeg) {
                             a[bCol][bCol] -= 1e-3
+                        } else if (rInt > 0.0) {
+                            a[bCol][bCol] -= rInt
                         }
                         z[bCol] += vs
                         branchIdx++
