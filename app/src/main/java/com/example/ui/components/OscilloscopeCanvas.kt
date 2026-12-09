@@ -15,7 +15,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -35,14 +34,13 @@ import com.example.ui.EngineeringFormat
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.MatteBackground
 import com.example.ui.theme.MatteBorder
-import com.example.ui.theme.MatteSurface
+import com.example.ui.theme.PlusJakartaSansFamily
 import com.example.ui.theme.ScopeGridAxis
 import com.example.ui.theme.ScopeGridLine
+import com.example.ui.theme.ScopeTooltipBg
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 @Composable
@@ -254,27 +252,27 @@ fun OscilloscopeCanvas(
                         val isFocused = probe.channelIndex == focusedChannelIndex
                         drawPath(
                             path = path,
-                            color = probe.color.copy(alpha = if (isFocused) 1f else 0.85f),
+                            color = probe.color.copy(alpha = if (isFocused) 1f else 0.88f),
                             style = Stroke(
-                                width = 1.5.dp.toPx(),
+                                width = 1.7.dp.toPx(),
                                 cap = StrokeCap.Round,
                                 join = StrokeJoin.Round
                             )
                         )
                     }
 
-                    // Cursor dot on focused waveform
+                    // Cursor dot on focused waveform with crisp thin outer ring
                     if (focusedProbe != null && focusedSamples != null && cursorIdx < focusedSamples.size) {
                         val normY = ((yMax - focusedSamples[cursorIdx]) / (yMax - yMin)).toFloat().coerceIn(0f, 1f)
                         val dotY = normY * h
                         drawCircle(
-                            color = MatteBackground,
-                            radius = 5.5.dp.toPx(),
+                            color = TextPrimary.copy(alpha = 0.85f),
+                            radius = 4.6.dp.toPx(),
                             center = Offset(cursorScreenX, dotY)
                         )
                         drawCircle(
                             color = focusedProbe.color,
-                            radius = 3.8.dp.toPx(),
+                            radius = 3.2.dp.toPx(),
                             center = Offset(cursorScreenX, dotY)
                         )
                     }
@@ -327,14 +325,14 @@ fun OscilloscopeCanvas(
             Box(
                 modifier = Modifier
                     .offset { IntOffset(clampedX, targetY) }
-                    .background(Color(0xF01B1D21), RoundedCornerShape(10.dp))
-                    .border(1.dp, MatteBorder, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .background(ScopeTooltipBg, RoundedCornerShape(8.dp))
+                    .border(1.dp, MatteBorder, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
             ) {
                 Text(
                     text = tooltipText,
                     color = TextPrimary,
-                    fontFamily = JetBrainsMonoFamily,
+                    fontFamily = PlusJakartaSansFamily,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1

@@ -9,65 +9,94 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.AccountTree
-import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.ProbeMode
 import com.example.ui.EngineeringFormat
 import com.example.ui.WaveCraftUiState
 import com.example.ui.components.OscilloscopeCanvas
+import com.example.ui.theme.BackTabBorder
+import com.example.ui.theme.BackTabEnd
+import com.example.ui.theme.BackTabStart
 import com.example.ui.theme.CoralEnd
 import com.example.ui.theme.CoralStart
 import com.example.ui.theme.DrcErrorRed
+import com.example.ui.theme.FrostedBorderEnd
+import com.example.ui.theme.FrostedBorderStart
 import com.example.ui.theme.FrostedCardBottom
 import com.example.ui.theme.FrostedCardTop
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.MatteBackground
-import com.example.ui.theme.MatteBorder
-import com.example.ui.theme.MatteBorderSubtle
-import com.example.ui.theme.MatteSurface
-import com.example.ui.theme.MatteSurfaceElevated
+import com.example.ui.theme.MatteButtonBorder
+import com.example.ui.theme.MatteButtonBottom
+import com.example.ui.theme.MatteButtonTop
+import com.example.ui.theme.MatteControlBg
+import com.example.ui.theme.MatteControlBorder
+import com.example.ui.theme.PlusJakartaSansFamily
 import com.example.ui.theme.ProbeCoralRed
 import com.example.ui.theme.ProbeSageGreen
+import com.example.ui.theme.RibbonBorder
+import com.example.ui.theme.RibbonBottom
+import com.example.ui.theme.RibbonDivider
+import com.example.ui.theme.RibbonRingBg
+import com.example.ui.theme.RibbonTop
+import com.example.ui.theme.SchematicWire
+import com.example.ui.theme.TextMutedLight
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.TextSubtleLight
+
+private val SwallowtailRibbonShape = GenericShape { size, _ ->
+    val r = size.width * 0.28f
+    val notchH = size.width * 0.19f
+    moveTo(0f, r)
+    arcTo(Rect(0f, 0f, r * 2f, r * 2f), 180f, 90f, false)
+    lineTo(size.width - r, 0f)
+    arcTo(Rect(size.width - r * 2f, 0f, size.width, r * 2f), 270f, 90f, false)
+    lineTo(size.width, size.height)
+    lineTo(size.width * 0.5f, size.height - notchH)
+    lineTo(0f, size.height)
+    close()
+}
 
 @Composable
 fun ScopeScreen(
@@ -91,7 +120,6 @@ fun ScopeScreen(
         ?: circuit.probes.firstOrNull()
     val focusedMetrics = focusedProbe?.let { frame?.metrics?.get(it.channelIndex) }
 
-    // Derive Hero Primary Value strictly from live SPICE SimulationFrame (no hardcoded dummy values)
     val heroBigText = when {
         isBlocked -> "DRC ERR"
         frame == null -> "--"
@@ -102,14 +130,6 @@ fun ScopeScreen(
         else -> "--"
     }
 
-    val heroSubText = when {
-        isBlocked -> "${state.drcReport.errorCount} electrical wiring error(s) — simulation halted"
-        circuit.id == "led_flasher_555" && focusedMetrics != null -> {
-            "Duty Cycle: ${String.format(java.util.Locale.US, "%.1f", focusedMetrics.dutyCyclePercent)}%"
-        }
-        else -> circuit.heroSubLabel
-    }
-
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -117,31 +137,35 @@ fun ScopeScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // Top Header + Left "back" pill + Right Vertical Badge + Hero Card overlapping block
+        // Top Header + Left "back" pill + Overlapping Swallowtail Ribbon Badge + Frosted Hero Card
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 8.dp)
+                .padding(top = 10.dp)
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 // Header Row
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(end = 76.dp),
+                        .padding(end = 82.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // Left-edge vertical "back" pill tab
                     Box(
                         modifier = Modifier
                             .width(30.dp)
-                            .height(68.dp)
-                            .clip(RoundedCornerShape(topEnd = 14.dp, bottomEnd = 14.dp))
-                            .background(MatteSurface)
+                            .height(74.dp)
+                            .clip(RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(BackTabStart, BackTabEnd)
+                                )
+                            )
                             .border(
                                 width = 1.dp,
-                                color = MatteBorderSubtle,
-                                shape = RoundedCornerShape(topEnd = 14.dp, bottomEnd = 14.dp)
+                                color = BackTabBorder,
+                                shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp)
                             )
                             .testTag("back_registry_tab")
                             .clickable(onClick = onOpenRegistry),
@@ -149,7 +173,8 @@ fun ScopeScreen(
                     ) {
                         Text(
                             text = "back",
-                            color = TextPrimary,
+                            color = SchematicWire,
+                            fontFamily = PlusJakartaSansFamily,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.rotate(-90f),
@@ -157,19 +182,25 @@ fun ScopeScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(14.dp))
+                    Spacer(modifier = Modifier.width(16.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = circuit.name,
-                            style = MaterialTheme.typography.headlineMedium,
+                            fontFamily = PlusJakartaSansFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 26.sp,
+                            lineHeight = 30.sp,
+                            letterSpacing = (-0.4).sp,
                             color = TextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = circuit.subtitle,
-                            style = MaterialTheme.typography.bodyMedium,
+                            fontFamily = PlusJakartaSansFamily,
+                            fontSize = 12.5.sp,
                             color = TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -184,41 +215,85 @@ fun ScopeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
-                        .clip(RoundedCornerShape(22.dp))
+                        .shadow(
+                            elevation = 16.dp,
+                            shape = RoundedCornerShape(24.dp),
+                            ambientColor = Color.Black,
+                            spotColor = Color.Black
+                        )
+                        .clip(RoundedCornerShape(24.dp))
                         .background(
-                            Brush.verticalGradient(
-                                colors = listOf(FrostedCardTop.copy(alpha = 0.92f), FrostedCardBottom.copy(alpha = 0.96f))
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    FrostedCardTop.copy(alpha = 0.94f),
+                                    FrostedCardBottom.copy(alpha = 0.98f)
+                                )
                             )
                         )
-                        .border(1.dp, MatteBorder, RoundedCornerShape(22.dp))
-                        .padding(18.dp)
+                        .border(
+                            width = 1.dp,
+                            brush = Brush.linearGradient(
+                                listOf(FrostedBorderStart, FrostedBorderEnd)
+                            ),
+                            shape = RoundedCornerShape(24.dp)
+                        )
+                        .padding(horizontal = 20.dp, vertical = 18.dp)
                 ) {
                     Column {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(end = 56.dp)
-                        ) {
+                        Column(modifier = Modifier.padding(end = 62.dp)) {
                             Text(
                                 text = heroBigText,
-                                style = MaterialTheme.typography.displayLarge,
+                                fontFamily = PlusJakartaSansFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 36.sp,
+                                lineHeight = 40.sp,
+                                letterSpacing = (-0.5).sp,
                                 color = TextPrimary
                             )
-                            Spacer(modifier = Modifier.width(12.dp))
+                            Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = circuit.heroMetricTitle,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = TextSecondary,
-                                lineHeight = 16.sp
+                                fontFamily = PlusJakartaSansFamily,
+                                fontSize = 13.sp,
+                                color = TextSubtleLight
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
 
-                        Text(
-                            text = heroSubText,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary
-                        )
+                        when {
+                            isBlocked -> {
+                                Text(
+                                    text = "${state.drcReport.errorCount} electrical wiring error(s) — simulation halted",
+                                    fontFamily = PlusJakartaSansFamily,
+                                    fontSize = 12.sp,
+                                    color = DrcErrorRed
+                                )
+                            }
+                            circuit.id == "led_flasher_555" && focusedMetrics != null -> {
+                                val dutyStr = String.format(java.util.Locale.US, "%.1f%%", focusedMetrics.dutyCyclePercent)
+                                Text(
+                                    text = buildAnnotatedString {
+                                        withStyle(SpanStyle(color = TextSecondary, fontWeight = FontWeight.Normal)) {
+                                            append("Duty Cycle: ")
+                                        }
+                                        withStyle(SpanStyle(color = TextPrimary, fontWeight = FontWeight.SemiBold)) {
+                                            append(dutyStr)
+                                        }
+                                    },
+                                    fontFamily = PlusJakartaSansFamily,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            else -> {
+                                Text(
+                                    text = circuit.heroSubLabel,
+                                    fontFamily = PlusJakartaSansFamily,
+                                    fontSize = 12.sp,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
 
                         Spacer(modifier = Modifier.height(16.dp))
 
@@ -227,14 +302,18 @@ fun ScopeScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            // Dark "Stats" button
+                            // Dark frosted "Stats" button
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(MatteSurfaceElevated)
-                                    .border(1.dp, MatteBorder, RoundedCornerShape(14.dp))
+                                    .height(46.dp)
+                                    .clip(RoundedCornerShape(13.dp))
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(MatteButtonTop, MatteButtonBottom)
+                                        )
+                                    )
+                                    .border(1.dp, MatteButtonBorder, RoundedCornerShape(13.dp))
                                     .testTag("stats_button")
                                     .clickable(onClick = onOpenStats),
                                 horizontalArrangement = Arrangement.Center,
@@ -249,20 +328,27 @@ fun ScopeScreen(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = "Stats",
+                                    fontFamily = PlusJakartaSansFamily,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 14.sp
                                 )
                             }
 
-                            // Coral-Orange gradient "Simulate" / "Pause" CTA
+                            // Coral-Orange gradient "Simulate" / "Pause" CTA with warm drop shadow
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp)
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .height(46.dp)
+                                    .shadow(
+                                        elevation = 10.dp,
+                                        shape = RoundedCornerShape(13.dp),
+                                        ambientColor = CoralStart,
+                                        spotColor = CoralEnd
+                                    )
+                                    .clip(RoundedCornerShape(13.dp))
                                     .background(
-                                        Brush.horizontalGradient(listOf(CoralStart, CoralEnd))
+                                        Brush.linearGradient(listOf(CoralStart, CoralEnd))
                                     )
                                     .testTag("simulate_button")
                                     .clickable(onClick = onToggleSimulate),
@@ -278,6 +364,7 @@ fun ScopeScreen(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = if (state.isRunning) "Pause" else "Simulate",
+                                    fontFamily = PlusJakartaSansFamily,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 14.sp
@@ -288,10 +375,11 @@ fun ScopeScreen(
                 }
             }
 
-            // Overlapping Top-Right Vertical Channel/Status Badge
-            VerticalStatusBadge(
+            // Overlapping Top-Right Vertical Swallowtail Ribbon Badge
+            VerticalStatusRibbonBadge(
                 topLabel = focusedProbe?.let { "CH${it.channelIndex}" } ?: circuit.badgeTop,
-                bottomLabel = circuit.badgeBottom,
+                middleLabel = circuit.badgeBottom,
+                bottomStatus = if (state.isRunning) "Run" else "Idle",
                 ringColor = focusedProbe?.color ?: ProbeCoralRed,
                 onClick = onCycleFocusChannel,
                 modifier = Modifier
@@ -300,7 +388,7 @@ fun ScopeScreen(
             )
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         // Live Probe Readout Row
         LiveProbeReadoutRow(
@@ -316,17 +404,16 @@ fun ScopeScreen(
             onCycleChannel = onCycleFocusChannel,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 24.dp)
         )
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Interactive Matte Oscilloscope Waveform Area (or Blocked Wiring Fault Overlay)
+        // Full-Width Interactive Matte Oscilloscope Waveform Area
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .padding(horizontal = 12.dp)
         ) {
             OscilloscopeCanvas(
                 frame = frame,
@@ -342,7 +429,8 @@ fun ScopeScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(MatteBackground.copy(alpha = 0.88f))
+                        .padding(horizontal = 16.dp)
+                        .background(MatteBackground.copy(alpha = 0.9f), RoundedCornerShape(14.dp))
                         .border(1.dp, DrcErrorRed.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
                         .padding(20.dp),
                     contentAlignment = Alignment.Center
@@ -357,6 +445,7 @@ fun ScopeScreen(
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = "Simulation Blocked (Invalid Wiring)",
+                            fontFamily = PlusJakartaSansFamily,
                             color = TextPrimary,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
@@ -384,6 +473,7 @@ fun ScopeScreen(
                         ) {
                             Text(
                                 text = "Fix Wiring in Schematic",
+                                fontFamily = PlusJakartaSansFamily,
                                 color = TextPrimary,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -396,11 +486,11 @@ fun ScopeScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Compact Summary Metrics Row strictly from live SimulationFrame
+        // Compact Summary Metrics Row matching mockup baseline
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp),
+                .padding(horizontal = 24.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -411,7 +501,7 @@ fun ScopeScreen(
                 when (circuit.id) {
                     "led_flasher_555" -> {
                         val f = focusedMetrics.frequencyHz
-                        val periodSec = if (f > 0.1) 1.0 / f else 0.0
+                        val periodSec = if (f > 0.05) 1.0 / f else 0.0
                         val duty = focusedMetrics.dutyCyclePercent
                         MetricReadoutPair("Period:", if (periodSec > 0.0) EngineeringFormat.formatTimePeriod(periodSec) else "--")
                         MetricReadoutPair("Duty:", String.format(java.util.Locale.US, "%.1f%%", duty))
@@ -424,16 +514,7 @@ fun ScopeScreen(
                             val ratio = kotlin.math.round(clkFreq / outFreq).toInt().coerceAtLeast(1)
                             "f / $ratio"
                         } else "--"
-                        Column {
-                            Text("Clock In:", color = TextSecondary, fontSize = 11.sp)
-                            Text(
-                                if (clkFreq > 0.05) EngineeringFormat.formatFrequency(clkFreq) else "--",
-                                color = TextPrimary,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                fontFamily = JetBrainsMonoFamily
-                            )
-                        }
+                        MetricReadoutPair("Clock In:", if (clkFreq > 0.05) EngineeringFormat.formatFrequency(clkFreq) else "--")
                         MetricReadoutPair("Div Ratio:", ratioStr)
                     }
                     else -> {
@@ -445,73 +526,65 @@ fun ScopeScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
-        // Bottom Controls Bar: [<] [>] [Schematic] [100 µs/div]
+        // Bottom Controls Bar: [<] [>] [Schematic] [500 ms/div]
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SmallSquareButton(
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SmallTriangleButton(
+                    isLeft = true,
                     onClick = onPreviousPreset,
                     tag = "prev_preset_button"
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                        contentDescription = "Previous circuit preset",
-                        tint = TextPrimary
-                    )
-                }
-                SmallSquareButton(
+                )
+                SmallTriangleButton(
+                    isLeft = false,
                     onClick = onNextPreset,
                     tag = "next_preset_button"
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = "Next circuit preset",
-                        tint = TextPrimary
-                    )
-                }
+                )
             }
 
-            // Direct mode switch button to Screen 2 (Schematic & Manual Builder)
+            // Sleek Schematic mode switch button
             Row(
                 modifier = Modifier
-                    .height(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MatteSurface)
-                    .border(1.dp, MatteBorder, RoundedCornerShape(12.dp))
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(MatteControlBg)
+                    .border(1.dp, MatteControlBorder, RoundedCornerShape(11.dp))
                     .testTag("switch_to_schematic_button")
                     .clickable(onClick = onSwitchToSchematic)
-                    .padding(horizontal = 14.dp),
+                    .padding(horizontal = 13.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = Icons.Outlined.AccountTree,
                     contentDescription = "Switch to schematic builder",
                     tint = CoralStart,
-                    modifier = Modifier.size(17.dp)
+                    modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = "Schematic",
-                    color = TextPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium
+                    fontFamily = PlusJakartaSansFamily,
+                    color = SchematicWire,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
                 )
             }
 
             // Timebase Pill Selector
             Box(
                 modifier = Modifier
-                    .height(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MatteSurface)
-                    .border(1.dp, MatteBorder, RoundedCornerShape(12.dp))
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(MatteControlBg)
+                    .border(1.dp, MatteControlBorder, RoundedCornerShape(11.dp))
                     .testTag("timebase_pill_button")
                     .clickable(onClick = onCycleTimebase)
                     .padding(horizontal = 14.dp),
@@ -519,10 +592,11 @@ fun ScopeScreen(
             ) {
                 Text(
                     text = EngineeringFormat.formatTimePerDiv(state.timePerDivSec),
-                    color = TextPrimary,
-                    fontFamily = JetBrainsMonoFamily,
+                    fontFamily = PlusJakartaSansFamily,
+                    color = SchematicWire,
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
                 )
             }
         }
@@ -530,43 +604,53 @@ fun ScopeScreen(
 }
 
 @Composable
-private fun VerticalStatusBadge(
+private fun VerticalStatusRibbonBadge(
     topLabel: String,
-    bottomLabel: String,
+    middleLabel: String,
+    bottomStatus: String,
     ringColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier
-            .width(50.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF202329))
-            .border(1.dp, MatteBorder, RoundedCornerShape(14.dp))
+            .width(54.dp)
+            .shadow(14.dp, SwallowtailRibbonShape, ambientColor = Color.Black, spotColor = Color.Black)
+            .clip(SwallowtailRibbonShape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(RibbonTop, RibbonBottom)
+                )
+            )
+            .border(1.dp, RibbonBorder, SwallowtailRibbonShape)
             .testTag("channel_badge")
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
+            .padding(top = 10.dp, bottom = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier.size(32.dp),
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(RibbonRingBg),
             contentAlignment = Alignment.Center
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 drawCircle(
-                    color = Color(0xFF2E323A),
+                    color = MatteButtonTop,
                     style = Stroke(width = 2.dp.toPx())
                 )
                 drawArc(
                     color = ringColor,
-                    startAngle = -60f,
-                    sweepAngle = 220f,
+                    startAngle = -75f,
+                    sweepAngle = 215f,
                     useCenter = false,
                     style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
                 )
             }
             Text(
                 text = topLabel,
+                fontFamily = PlusJakartaSansFamily,
                 color = TextPrimary,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold
@@ -574,9 +658,25 @@ private fun VerticalStatusBadge(
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = bottomLabel,
+            text = middleLabel,
+            fontFamily = PlusJakartaSansFamily,
             color = TextSecondary,
-            fontSize = 10.sp,
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 0.4.sp
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        HorizontalDivider(
+            modifier = Modifier.padding(horizontal = 8.dp),
+            thickness = 1.dp,
+            color = RibbonDivider
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = bottomStatus,
+            fontFamily = PlusJakartaSansFamily,
+            color = TextPrimary,
+            fontSize = 11.sp,
             fontWeight = FontWeight.Medium
         )
     }
@@ -596,52 +696,61 @@ private fun LiveProbeReadoutRow(
 ) {
     Row(
         modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Bottom,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            // Vertical 3-dot probe selector pill
+            // Vertical 3-dot probe selector pill matching mockup
             Box(
                 modifier = Modifier
-                    .width(26.dp)
-                    .height(44.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MatteSurface)
-                    .border(1.dp, MatteBorderSubtle, RoundedCornerShape(8.dp))
+                    .width(24.dp)
+                    .height(46.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MatteButtonBottom)
+                    .border(1.dp, MatteControlBorder, RoundedCornerShape(12.dp))
                     .testTag("cycle_probe_dots")
                     .clickable(onClick = onCycleChannel),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.MoreVert,
-                    contentDescription = "Cycle focused probe channel",
-                    tint = TextSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    repeat(3) {
+                        Box(
+                            modifier = Modifier
+                                .size(3.5.dp)
+                                .clip(CircleShape)
+                                .background(TextMutedLight)
+                        )
+                    }
+                }
             }
 
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(12.dp))
 
             if (isBlocked || focusedMetrics == null) {
                 Column {
                     Text(
                         text = "--",
+                        fontFamily = PlusJakartaSansFamily,
                         color = if (isBlocked) DrcErrorRed else TextPrimary,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = JetBrainsMonoFamily
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = if (isBlocked) "Wiring Fault ($probeName)" else "Standby ($probeName)",
+                        fontFamily = PlusJakartaSansFamily,
                         color = TextSecondary,
-                        fontSize = 11.sp
+                        fontSize = 11.5.sp
                     )
                 }
             } else if (modIndex != null && (circuitId == "am_mod_demod" || circuitId == "am_gilbert_cell")) {
                 Text(
                     text = "Mod Index: ${String.format(java.util.Locale.US, "%.2f", modIndex)}",
+                    fontFamily = PlusJakartaSansFamily,
                     color = TextPrimary,
-                    fontSize = 20.sp,
+                    fontSize = 22.sp,
                     fontWeight = FontWeight.SemiBold
                 )
             } else {
@@ -649,10 +758,10 @@ private fun LiveProbeReadoutRow(
                 Column {
                     Text(
                         text = EngineeringFormat.formatMeasurement(focusedMetrics.maxV, focusedMetrics.mode),
+                        fontFamily = PlusJakartaSansFamily,
                         color = TextPrimary,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = JetBrainsMonoFamily
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = when {
@@ -660,21 +769,28 @@ private fun LiveProbeReadoutRow(
                             isCur -> "Peak Current ($probeName)"
                             else -> "Max Voltage ($probeName)"
                         },
+                        fontFamily = PlusJakartaSansFamily,
                         color = TextSecondary,
-                        fontSize = 11.sp
+                        fontSize = 11.5.sp
                     )
                 }
             }
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(bottom = 2.dp)
+        ) {
             val dotColor = if (isBlocked) DrcErrorRed else ProbeSageGreen
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(dotColor)
-            )
+            Canvas(modifier = Modifier.size(width = 8.dp, height = 6.dp)) {
+                val tri = Path().apply {
+                    moveTo(size.width / 2f, 0f)
+                    lineTo(size.width, size.height)
+                    lineTo(0f, size.height)
+                    close()
+                }
+                drawPath(tri, color = dotColor)
+            }
             Spacer(modifier = Modifier.width(6.dp))
             val rightText = when {
                 isBlocked -> "DRC Halted"
@@ -687,9 +803,9 @@ private fun LiveProbeReadoutRow(
             }
             Text(
                 text = rightText,
+                fontFamily = PlusJakartaSansFamily,
                 color = dotColor,
                 fontSize = 12.sp,
-                fontFamily = JetBrainsMonoFamily,
                 fontWeight = FontWeight.Medium
             )
         }
@@ -698,39 +814,54 @@ private fun LiveProbeReadoutRow(
 
 @Composable
 private fun MetricReadoutPair(label: String, value: String) {
-    Row(verticalAlignment = Alignment.Bottom) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             text = label,
+            fontFamily = PlusJakartaSansFamily,
             color = TextSecondary,
-            fontSize = 13.sp
+            fontSize = 12.sp
         )
         Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = value,
+            fontFamily = PlusJakartaSansFamily,
             color = TextPrimary,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.SemiBold,
-            fontFamily = JetBrainsMonoFamily
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold
         )
     }
 }
 
 @Composable
-private fun SmallSquareButton(
+private fun SmallTriangleButton(
+    isLeft: Boolean,
     onClick: () -> Unit,
-    tag: String,
-    content: @Composable () -> Unit
+    tag: String
 ) {
     Box(
         modifier = Modifier
-            .size(width = 46.dp, height = 44.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(MatteSurface)
-            .border(1.dp, MatteBorder, RoundedCornerShape(12.dp))
+            .size(width = 42.dp, height = 40.dp)
+            .clip(RoundedCornerShape(11.dp))
+            .background(MatteControlBg)
+            .border(1.dp, MatteControlBorder, RoundedCornerShape(11.dp))
             .testTag(tag)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        content()
+        Canvas(modifier = Modifier.size(9.dp)) {
+            val path = Path().apply {
+                if (isLeft) {
+                    moveTo(0f, size.height / 2f)
+                    lineTo(size.width, 0f)
+                    lineTo(size.width, size.height)
+                } else {
+                    moveTo(size.width, size.height / 2f)
+                    lineTo(0f, 0f)
+                    lineTo(0f, size.height)
+                }
+                close()
+            }
+            drawPath(path, color = if (isLeft) TextPrimary else TextSecondary)
+        }
     }
 }

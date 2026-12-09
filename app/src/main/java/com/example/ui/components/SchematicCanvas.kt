@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -33,10 +34,16 @@ import com.example.model.GridPoint
 import com.example.ui.theme.CoralStart
 import com.example.ui.theme.MatteBackground
 import com.example.ui.theme.MatteBorderSubtle
+import com.example.ui.theme.ProbeMutedViolet
 import com.example.ui.theme.ProbeWarmAmber
+import com.example.ui.theme.SchematicLabelText
+import com.example.ui.theme.SchematicSymbolStroke
 import com.example.ui.theme.SchematicWire
 import com.example.ui.theme.SchematicWireMuted
+import com.example.ui.theme.SchematicWireTrace
 import com.example.ui.theme.ScopeGridLine
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -231,7 +238,7 @@ fun SchematicCanvas(
                 }
                 drawPath(
                     path = path,
-                    color = SchematicWire.copy(alpha = 0.85f),
+                    color = SchematicWireTrace,
                     style = Stroke(width = wireStroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
             }
@@ -248,21 +255,21 @@ fun SchematicCanvas(
             }
 
             val labelPaint = android.graphics.Paint().apply {
-                color = android.graphics.Color.parseColor("#B0B5BE")
+                color = SchematicLabelText.toArgb()
                 textSize = 9.sp.toPx()
                 isAntiAlias = true
                 textAlign = android.graphics.Paint.Align.CENTER
                 typeface = android.graphics.Typeface.MONOSPACE
             }
             val icTextPaint = android.graphics.Paint().apply {
-                color = android.graphics.Color.parseColor("#F8F9FA")
+                color = TextPrimary.toArgb()
                 textSize = 10.5.sp.toPx()
                 isAntiAlias = true
                 textAlign = android.graphics.Paint.Align.CENTER
                 isFakeBoldText = true
             }
             val pinTextPaint = android.graphics.Paint().apply {
-                color = android.graphics.Color.parseColor("#8E929B")
+                color = TextSecondary.toArgb()
                 textSize = 7.5.sp.toPx()
                 isAntiAlias = true
                 typeface = android.graphics.Typeface.MONOSPACE
@@ -271,7 +278,7 @@ fun SchematicCanvas(
             for (comp in circuit.components) {
                 val center = toScreen(comp.gridX, comp.gridY)
                 val isSelected = comp.id == selectedComponentId
-                val strokeColor = if (isSelected) CoralStart else SchematicWire
+                val strokeColor = if (isSelected) CoralStart else SchematicSymbolStroke
 
                 if (isSelected) {
                     drawRoundRect(
@@ -447,7 +454,7 @@ private fun DrawScope.drawComponentSymbol(
             drawCircle(color = MatteBackground, radius = r, center = center)
             val ringColor = when (comp.type) {
                 ComponentType.VOLTAGE_AC -> CoralStart
-                ComponentType.VOLTAGE_PULSE -> Color(0xFF9B87F5)
+                ComponentType.VOLTAGE_PULSE -> ProbeMutedViolet
                 else -> color
             }
             drawCircle(color = ringColor, radius = r, center = center, style = Stroke(strokeW))
@@ -476,7 +483,6 @@ private fun DrawScope.drawComponentSymbol(
                     }
                     drawPath(pulse, ringColor, style = Stroke(strokeW))
                 }
-                else -> {}
             }
             drawContext.canvas.nativeCanvas.drawText(comp.label, center.x + cell * 1.45f, center.y + 4.dp.toPx(), labelPaint)
         }
@@ -495,7 +501,7 @@ private fun DrawScope.drawComponentSymbol(
                 drawPath(tri, color, style = Stroke(strokeW, join = StrokeJoin.Round))
                 drawLine(color, Offset(center.x + cell * 0.45f, center.y - cell * 0.55f), Offset(center.x + cell * 0.45f, center.y + cell * 0.55f), strokeW)
                 if (comp.type == ComponentType.LED) {
-                    val arrowColor = Color(0xFF52B788)
+                    val arrowColor = color.copy(alpha = 0.85f)
                     drawLine(arrowColor, Offset(center.x + cell * 0.1f, center.y - cell * 0.7f), Offset(center.x + cell * 0.6f, center.y - cell * 1.15f), strokeW * 0.85f)
                     drawLine(arrowColor, Offset(center.x + cell * 0.45f, center.y - cell * 0.55f), Offset(center.x + cell * 0.95f, center.y - cell * 1.0f), strokeW * 0.85f)
                 }
@@ -536,10 +542,15 @@ private fun DrawScope.drawComponentSymbol(
             drawLine(color, Offset(center.x, top + h), Offset(center.x, center.y + cell * 3f), strokeW)
             drawLine(color, Offset(center.x - cell * 3f, center.y - cell), Offset(left, center.y - cell), strokeW)
             drawLine(color, Offset(center.x - cell * 3f, center.y), Offset(left, center.y), strokeW)
-            drawLine(color, Offset(center.x - cell * 3f, center.y + cell), Offset(left, center.y + cell), strokeW)
+            drawLine(color, Offset(center.x - cell * 3f, center.y + cell), Offset(left - 3.dp.toPx(), center.y + cell), strokeW)
+            drawCircle(color = MatteBackground, radius = 2.6.dp.toPx(), center = Offset(left - 2.6.dp.toPx(), center.y + cell))
+            drawCircle(color = color, radius = 2.6.dp.toPx(), center = Offset(left - 2.6.dp.toPx(), center.y + cell), style = Stroke(strokeW * 0.85f))
             drawLine(color, Offset(left + w, center.y), Offset(center.x + cell * 3f, center.y), strokeW)
             drawLine(color, Offset(left + w, center.y - cell * 2f), Offset(center.x + cell * 3f, center.y - cell * 2f), strokeW)
             drawContext.canvas.nativeCanvas.drawText("555", center.x, center.y + 4.dp.toPx(), icTextPaint)
+            pinTextPaint.textAlign = android.graphics.Paint.Align.CENTER
+            drawContext.canvas.nativeCanvas.drawText("vcc", center.x, top + 9.dp.toPx(), pinTextPaint)
+            drawContext.canvas.nativeCanvas.drawText("gnd", center.x, top + h - 4.dp.toPx(), pinTextPaint)
             pinTextPaint.textAlign = android.graphics.Paint.Align.LEFT
             drawContext.canvas.nativeCanvas.drawText("dis", left + 4.dp.toPx(), center.y - cell + 3.dp.toPx(), pinTextPaint)
             drawContext.canvas.nativeCanvas.drawText("thr", left + 4.dp.toPx(), center.y + 3.dp.toPx(), pinTextPaint)
