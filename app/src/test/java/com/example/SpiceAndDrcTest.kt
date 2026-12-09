@@ -1,0 +1,587 @@
+package com.example
+
+import com.example.engine.DrcEngine
+import com.example.engine.SpiceEngine
+import com.example.model.CircuitCategory
+import com.example.model.CircuitComponent
+import com.example.model.CircuitDefinition
+import com.example.model.ComponentType
+import com.example.model.DrcSeverity
+import com.example.model.GridPoint
+import com.example.model.ProbeChannel
+import com.example.model.ProbeMode
+import com.example.model.WireSegment
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class SpiceAndDrcTest {
+
+    @Test
+    fun allTenBuiltInRegistryCircuitsPassStrictDrcAndSimulateCleanly() {
+        val file = File("src/main/res/raw/circuit_registry.json")
+            .takeIf { it.exists() } ?: File("app/src/main/res/raw/circuit_registry.json")
+        assertTrue("circuit_registry.json must exist", file.exists())
+
+        val root = SimpleJson.parse(file.readText()) as Map<*, *>
+        val rawCircuits = root["circuits"] as List<*>
+        assertEquals("Expected 10 built-in circuits", 10, rawCircuits.size)
+
+        for (raw in rawCircuits) {
+            val cMap = raw as Map<*, *>
+            val circuit = mapToCircuit(cMap)
+
+            // 1. Verify every wire references valid components and pins
+            for (w in circuit.wires) {
+                val c1 = circuit.components.find { it.id == w.fromCompId }
+                val c2 = circuit.components.find { it.id == w.toCompId }
+                assertNotNull("${circuit.id}: invalid fromCompId ${w.fromCompId}", c1)
+                assertNotNull("${circuit.id}: invalid toCompId ${w.toCompId}", c2)
+                assertTrue("${circuit.id}: invalid fromPin ${w.fromPin} on ${c1!!.type}", w.fromPin in c1.type.pins)
+                assertTrue("${circuit.id}: invalid toPin ${w.toPin} on ${c2!!.type}", w.toPin in c2.type.pins)
+            }
+
+            // 2. Verify no two different pins occupy the exact same grid coordinate unless connected by a wire
+            val wirePairs = circuit.wires.map { setOf("${it.fromCompId}.${it.fromPin}", "${it.toCompId}.${it.toPin}") }
+            val pinPositions = mutableListOf<Triple<String, GridPoint, ComponentType>>()
+            for (comp in circuit.components) {
+                for ((pin, gp) in comp.getPinGridPositions()) {
+                    pinPositions.add(Triple("${comp.id}.$pin", gp, comp.type))
+                }
+            }
+            for (i in pinPositions.indices) {
+                for (j in i + 1 until pinPositions.size) {
+                    val (idA, ptA, _) = pinPositions[i]
+                    val (idB, ptB, _) = pinPositions[j]
+                    if (ptA == ptB) {
+                        val connected = wirePairs.any { idA in it && idB in it }
+                        assertTrue("${circuit.id}: unintentional coordinate collision at $ptA between $idA and $idB", connected)
+                    }
+                }
+            }
+
+            // 3. Strict DRC check must pass with zero ERRORs
+            val drc = DrcEngine.analyze(circuit)
+            val errTitles = drc.issues.filter { it.severity == DrcSeverity.ERROR }.joinToString { it.title }
+            assertTrue("${circuit.id} failed DRC: $errTitles", drc.isPass)
+
+            // 4. SPICE transient solve must produce valid non-NaN waveforms on all probes
+            val engine = SpiceEngine()
+            val frame = engine.solveCleanWindow(circuit, circuit.defaultTimePerDivSec)
+            assertNotNull("${circuit.id} returned null frame", frame)
+            assertEquals(SpiceEngine.BUFFER_SIZE, frame!!.timeSamples.size)
+            for (probe in circuit.probes) {
+                val samples = frame.channelSamples[probe.channelIndex]
+                assertNotNull("${circuit.id} missing probe samples ch${probe.channelIndex}", samples)
+                assertTrue("${circuit.id} probe ch${probe.channelIndex} has NaN/Inf", samples!!.all { it.isFinite() })
+            }
+
+            when (circuit.id) {
+                "led_flasher_555" -> {
+                    val out = frame.metrics[1]!!
+                    assertTrue("555 LED Flasher default frequency should be ~2 Hz, got ${out.frequencyHz}", out.frequencyHz in 1.5..2.5)
+                }
+                "am_mod_demod" -> {
+                    val carrierVpp = frame.metrics[1]!!.peakToPeakV
+                    val demodMax = frame.metrics[2]!!.maxV
+                    assertTrue("AM carrier should modulate > 2Vpp, got $carrierVpp", carrierVpp > 2.0)
+                    assertTrue("Demodulator envelope should exceed 0.6V, got $demodMax", demodMax > 0.6)
+                }
+                "am_gilbert_cell" -> {
+                    val vpp = frame.metrics[1]!!.peakToPeakV
+                    assertTrue("Gilbert Cell AM output should swing > 2Vpp, got $vpp", vpp > 2.0)
+                    val zeroSupply = circuit.copy(
+                        components = circuit.components.map {
+                            if (it.id == "v_cc") it.copy(params = mapOf("voltage" to 0.0)) else it
+                        }
+                    )
+                    val zeroFrame = engine.solveCleanWindow(zeroSupply, zeroSupply.defaultTimePerDivSec)!!
+                    assertTrue("Unpowered Gilbert Cell must output 0V", zeroFrame.metrics[1]!!.peakToPeakV < 0.01)
+                }
+                "opamp_integrator" -> {
+                    val triVpp = frame.metrics[1]!!.peakToPeakV
+                    val vinFreq = frame.metrics[2]!!.frequencyHz
+                    assertTrue("Op-Amp integrator should produce triangle ramp > 2.5Vpp, got $triVpp", triVpp > 2.5)
+                    assertTrue("Op-Amp integrator default freq should be ~2 Hz, got $vinFreq", vinFreq in 1.5..2.5)
+                }
+                "zero_crossing_detector" -> {
+                    val vin = frame.metrics[1]!!
+                    val pulse = frame.metrics[2]!!
+                    val refAnode = frame.metrics[3]!!
+                    assertTrue("ZCD Vin default freq should be ~2 Hz, got ${vin.frequencyHz}", vin.frequencyHz in 1.5..2.5)
+                    assertTrue("ZCD pulse should reach ~5V, got ${pulse.maxV}", pulse.maxV > 4.5)
+                    assertTrue("ZCD pulse should drop near 0V outside crossing, got ${pulse.minV}", pulse.minV < 0.5)
+                    assertTrue("ZCD pulse duty should be narrow (<25%), got ${pulse.dutyCyclePercent}%", pulse.dutyCyclePercent < 25.0)
+                    assertTrue("Diode window +ref should be ~0.27-0.35V, got ${refAnode.maxV}", refAnode.maxV in 0.25..0.38)
+                }
+                "precision_halfwave" -> {
+                    val vin = frame.metrics[2]!!
+                    assertTrue("Precision Rectifier default freq should be ~2 Hz, got ${vin.frequencyHz}", vin.frequencyHz in 1.5..2.5)
+                }
+                "rlc_sine_response" -> {
+                    val iRes = frame.metrics[1]!!
+                    val iInd = frame.metrics[2]!!
+                    val iCap = frame.metrics[3]!!
+                    val vIn = frame.metrics[4]!!
+                    assertEquals(ProbeMode.CURRENT, iRes.mode)
+                    assertTrue("RLC Sine default freq should be ~2 Hz, got ${vIn.frequencyHz}", vIn.frequencyHz in 1.5..2.5)
+                    assertTrue("1V / 150Ω sine current peak should be ~6.67 mA, got ${iRes.maxV}", iRes.maxV in 0.0058..0.0074)
+                    assertTrue("Inductor branch (200Ω + 5H @ 2Hz) peak should be ~4.77 mA, got ${iInd.maxV}", iInd.maxV in 0.0038..0.0055)
+                    assertTrue("Capacitor branch (500µF @ 2Hz) peak should be ~6.28 mA, got ${iCap.maxV}", iCap.maxV in 0.0045..0.0075)
+                }
+                "voltage_multiplier" -> {
+                    val vStage1 = frame.metrics[4]!!.maxV
+                    val vStage2 = frame.metrics[1]!!.maxV
+                    val vStage3 = frame.metrics[3]!!.maxV
+                    val vStage4 = frame.metrics[2]!!.maxV
+                    assertTrue("Stage 4 should pump > 16V, got $vStage4", vStage4 > 16.0)
+                    assertTrue(
+                        "Cockcroft-Walton stages must step up monotonically: s1=$vStage1 < s2=$vStage2 < s3=$vStage3 < s4=$vStage4",
+                        vStage1 < vStage2 && vStage2 < vStage3 && vStage3 < vStage4
+                    )
+                }
+                "rlc_square_response" -> {
+                    val iRes = frame.metrics[1]!!
+                    val iCap = frame.metrics[2]!!
+                    val iInd = frame.metrics[3]!!
+                    val vIn = frame.metrics[4]!!
+                    assertEquals(ProbeMode.CURRENT, iCap.mode)
+                    assertTrue("RLC Square default freq should be ~2 Hz, got ${vIn.frequencyHz}", vIn.frequencyHz in 1.5..2.5)
+                    assertTrue("1V / 200Ω square current peak should be ~5 mA, got ${iRes.maxV}", iRes.maxV in 0.0042..0.0056)
+                    assertTrue("100Ω + 500µF capacitor spikes should hit ±8..11 mA, got max=${iCap.maxV}, min=${iCap.minV}", iCap.maxV > 0.0075 && iCap.minV < -0.0075)
+                    assertTrue("100Ω + 5H inductor ramp peak should reach ~9..10 mA, got ${iInd.maxV}", iInd.maxV in 0.008..0.011)
+                }
+                "dff_divider_3stage" -> {
+                    val clkFreq = frame.metrics[4]!!.frequencyHz
+                    val q0Freq = frame.metrics[1]!!.frequencyHz
+                    val q1Freq = frame.metrics[3]!!.frequencyHz
+                    val q3Freq = frame.metrics[2]!!.frequencyHz
+                    assertTrue("DFF CLK default freq should be ~2 Hz, got $clkFreq", clkFreq in 1.6..2.4)
+                    assertTrue("DFF Q0 should be ~1 Hz, got $q0Freq", q0Freq in 0.8..1.25)
+                    assertTrue("DFF Q1 should be ~0.5 Hz, got $q1Freq", q1Freq in 0.4..0.65)
+                    assertTrue("DFF Q2/Q3 should be ~0.25 Hz, got $q3Freq", q3Freq in 0.18..0.35)
+                }
+            }
+
+            // 5. Disconnecting any wire from non-GND component must break DRC & halt SPICE
+            val brokenCircuit = circuit.copy(wires = circuit.wires.drop(1))
+            val brokenDrc = DrcEngine.analyze(brokenCircuit)
+            assertFalse("${circuit.id}: dropping a wire should fail DRC", brokenDrc.isPass)
+            assertEquals("${circuit.id}: SPICE must refuse invalid wiring", null, engine.solveCleanWindow(brokenCircuit, brokenCircuit.defaultTimePerDivSec))
+        }
+    }
+
+    @Test
+    fun led555OscillatesWithRealisticCapRamp() {
+        val c555 = CircuitDefinition(
+            id = "led_flasher_555",
+            name = "LED Flasher",
+            subtitle = "555 Timer",
+            schematicSubtitle = "Circuit Schematic",
+            category = CircuitCategory.TIMERS_OSCILLATORS,
+            heroMetricTitle = "Output Frequency",
+            heroSubLabel = "Astable",
+            badgeTop = "555",
+            badgeBottom = "ACTIVE",
+            defaultTimePerDivSec = 0.005,
+            components = listOf(
+                CircuitComponent("vcc", ComponentType.VOLTAGE_DC, "5V", 1, 6, 0, mapOf("voltage" to 5.0)),
+                CircuitComponent("r1", ComponentType.RESISTOR, "290Ω", 5, 2, 0, mapOf("resistance" to 290.0)),
+                CircuitComponent("r2", ComponentType.RESISTOR, "290Ω", 5, 5, 90, mapOf("resistance" to 290.0)),
+                CircuitComponent("c1", ComponentType.CAPACITOR, "5µF", 5, 10, 90, mapOf("capacitance" to 5e-6)),
+                CircuitComponent("u1", ComponentType.TIMER_555, "555", 10, 6, 0),
+                CircuitComponent("d1", ComponentType.LED, "LED1", 15, 6, 90),
+                CircuitComponent("r3", ComponentType.RESISTOR, "100Ω", 15, 10, 90, mapOf("resistance" to 100.0)),
+                CircuitComponent("gnd1", ComponentType.GROUND, "GND", 10, 13, 0)
+            ),
+            wires = listOf(
+                WireSegment("w1", "vcc", "pos", "u1", "vcc"),
+                WireSegment("w2", "u1", "vcc", "u1", "rst"),
+                WireSegment("w3", "u1", "vcc", "r1", "p1"),
+                WireSegment("w4", "r1", "p2", "u1", "dis"),
+                WireSegment("w5", "u1", "dis", "r2", "p1"),
+                WireSegment("w6", "r2", "p2", "u1", "thr"),
+                WireSegment("w7", "u1", "thr", "u1", "trig"),
+                WireSegment("w8", "u1", "trig", "c1", "p1"),
+                WireSegment("w9", "u1", "out", "d1", "anode"),
+                WireSegment("w10", "d1", "cathode", "r3", "p1"),
+                WireSegment("w11", "vcc", "neg", "gnd1", "gnd"),
+                WireSegment("w12", "c1", "p2", "gnd1", "gnd"),
+                WireSegment("w13", "u1", "gnd", "gnd1", "gnd"),
+                WireSegment("w14", "r3", "p2", "gnd1", "gnd")
+            ),
+            probes = listOf(
+                ProbeChannel(1, "CH1: Out", "u1", "out"),
+                ProbeChannel(2, "CH2: Cap", "c1", "p1")
+            )
+        )
+
+        val drc = DrcEngine.analyze(c555)
+        assertTrue("555 circuit should pass DRC", drc.isPass)
+
+        val engine = SpiceEngine()
+        val frame = engine.solveCleanWindow(c555, c555.defaultTimePerDivSec)!!
+        val outMetrics = frame.metrics[1]!!
+        val capMetrics = frame.metrics[2]!!
+
+        assertTrue("555 output should oscillate, Vpp=${outMetrics.peakToPeakV}", outMetrics.peakToPeakV > 3.0)
+        assertTrue("555 cap should ramp between ~1.6V and ~3.3V, Vpp=${capMetrics.peakToPeakV}", capMetrics.peakToPeakV > 1.0)
+        assertTrue("555 frequency should be ~300-400 Hz, got ${outMetrics.frequencyHz}", outMetrics.frequencyHz in 220.0..480.0)
+    }
+
+    @Test
+    fun dffDividerProducesDivideBy2_4_8Frequencies() {
+        val dff = CircuitDefinition(
+            id = "dff_divider_3stage",
+            name = "DFF Divider",
+            subtitle = "Digital Logic",
+            schematicSubtitle = "3-Stage DFF",
+            category = CircuitCategory.DIGITAL_SEQUENTIAL,
+            heroMetricTitle = "Divided Output",
+            heroSubLabel = "Stages 3",
+            badgeTop = "f/8",
+            badgeBottom = "1st",
+            defaultTimePerDivSec = 0.005,
+            isDigitalTimeline = true,
+            components = listOf(
+                CircuitComponent("v_clk", ComponentType.VOLTAGE_PULSE, "1kHz", 1, 5, 0, mapOf("frequency" to 1000.0, "dutyCycle" to 0.5, "vLow" to 0.0, "vHigh" to 4.0)),
+                CircuitComponent("u1", ComponentType.DFF, "DFF1", 5, 5, 0, mapOf("vHigh" to 4.0, "vLow" to 0.0)),
+                CircuitComponent("u2", ComponentType.DFF, "DFF2", 10, 5, 0, mapOf("vHigh" to 4.0, "vLow" to 0.0)),
+                CircuitComponent("u3", ComponentType.DFF, "DFF3", 15, 5, 0, mapOf("vHigh" to 4.0, "vLow" to 0.0)),
+                CircuitComponent("gnd1", ComponentType.GROUND, "GND", 1, 9, 0)
+            ),
+            wires = listOf(
+                WireSegment("w1", "v_clk", "pos", "u1", "clk"),
+                WireSegment("w2", "u1", "qbar", "u1", "d"),
+                WireSegment("w3", "u1", "q", "u2", "clk"),
+                WireSegment("w4", "u2", "qbar", "u2", "d"),
+                WireSegment("w5", "u2", "q", "u3", "clk"),
+                WireSegment("w6", "u3", "qbar", "u3", "d"),
+                WireSegment("w7", "v_clk", "neg", "gnd1", "gnd")
+            ),
+            probes = listOf(
+                ProbeChannel(4, "CLK", "v_clk", "pos", true),
+                ProbeChannel(1, "Q0", "u1", "q", true),
+                ProbeChannel(3, "Q1", "u2", "q", true),
+                ProbeChannel(2, "Q3", "u3", "q", true)
+            )
+        )
+
+        val engine = SpiceEngine()
+        val frame = engine.solveCleanWindow(dff, dff.defaultTimePerDivSec)!!
+        val clkFreq = frame.metrics[4]?.frequencyHz ?: 0.0
+        val q0Freq = frame.metrics[1]?.frequencyHz ?: 0.0
+        val q1Freq = frame.metrics[3]?.frequencyHz ?: 0.0
+        val q3Freq = frame.metrics[2]?.frequencyHz ?: 0.0
+
+        assertTrue("Expected CLK ~1000 Hz, got $clkFreq", clkFreq in 800.0..1200.0)
+        assertTrue("Expected Q0 ~500 Hz, got $q0Freq", q0Freq in 400.0..600.0)
+        assertTrue("Expected Q1 ~250 Hz, got $q1Freq", q1Freq in 180.0..320.0)
+        assertTrue("Expected Q3 ~125 Hz, got $q3Freq", q3Freq in 80.0..170.0)
+    }
+
+    @Test
+    fun precisionRectifierEliminatesNegativeHalfCycle() {
+        val rect = CircuitDefinition(
+            id = "precision_halfwave",
+            name = "Precision Rectifier",
+            subtitle = "Op-Amp",
+            schematicSubtitle = "Halfwave",
+            category = CircuitCategory.ANALOG_OPAMP,
+            heroMetricTitle = "Zero-Drop",
+            heroSubLabel = "Rectifier",
+            badgeTop = "CH1",
+            badgeBottom = "RECT",
+            defaultTimePerDivSec = 0.002,
+            components = listOf(
+                CircuitComponent("v_in", ComponentType.VOLTAGE_AC, "500Hz", 2, 5, 0, mapOf("amplitude" to 2.0, "frequency" to 500.0)),
+                CircuitComponent("r1", ComponentType.RESISTOR, "1kΩ", 5, 4, 0, mapOf("resistance" to 1000.0)),
+                CircuitComponent("u1", ComponentType.OPAMP, "OPA1", 9, 5, 0, mapOf("railPos" to 6.0, "railNeg" to -6.0)),
+                CircuitComponent("d1", ComponentType.DIODE, "1N4148", 13, 5, 0),
+                CircuitComponent("r_load", ComponentType.RESISTOR, "4.7kΩ", 16, 8, 90, mapOf("resistance" to 4700.0)),
+                CircuitComponent("gnd1", ComponentType.GROUND, "GND", 10, 11, 0)
+            ),
+            wires = listOf(
+                WireSegment("w1", "v_in", "pos", "r1", "p1"),
+                WireSegment("w2", "r1", "p2", "u1", "nonInv"),
+                WireSegment("w3", "u1", "out", "d1", "anode"),
+                WireSegment("w4", "d1", "cathode", "u1", "inv"),
+                WireSegment("w5", "d1", "cathode", "r_load", "p1"),
+                WireSegment("w6", "v_in", "neg", "gnd1", "gnd"),
+                WireSegment("w7", "r_load", "p2", "gnd1", "gnd")
+            ),
+            probes = listOf(
+                ProbeChannel(1, "CH1: Vout", "d1", "cathode"),
+                ProbeChannel(2, "CH2: Vin", "v_in", "pos"),
+                ProbeChannel(3, "CH3: OpOut", "u1", "out")
+            )
+        )
+
+        val engine = SpiceEngine()
+        val frame = engine.solveCleanWindow(rect, rect.defaultTimePerDivSec)!!
+        val voutMetrics = frame.metrics[1]!!
+        assertEquals(SpiceEngine.BUFFER_SIZE, frame.timeSamples.size)
+        assertTrue("Rectified min should stay near 0V, got ${voutMetrics.minV}", voutMetrics.minV >= -0.15)
+        assertTrue("Rectified max should reach ~2.0V, got ${voutMetrics.maxV}", voutMetrics.maxV >= 1.7)
+    }
+
+    @Test
+    fun opAmpZeroCrossingDetectorSwingsRailToRail() {
+        val zcd = CircuitDefinition(
+            id = "zero_crossing_detector",
+            name = "Zero Crossing",
+            subtitle = "Analog",
+            schematicSubtitle = "Comparator",
+            category = CircuitCategory.ANALOG_OPAMP,
+            heroMetricTitle = "Switch",
+            heroSubLabel = "Comparator",
+            badgeTop = "CH1",
+            badgeBottom = "COMP",
+            defaultTimePerDivSec = 0.002,
+            components = listOf(
+                CircuitComponent("v_in", ComponentType.VOLTAGE_AC, "500Hz", 2, 5, 0, mapOf("amplitude" to 2.5, "frequency" to 500.0)),
+                CircuitComponent("r_in", ComponentType.RESISTOR, "1kΩ", 5, 4, 0, mapOf("resistance" to 1000.0)),
+                CircuitComponent("u1", ComponentType.OPAMP, "LM358", 9, 5, 0, mapOf("railPos" to 5.0, "railNeg" to -5.0)),
+                CircuitComponent("r_load", ComponentType.RESISTOR, "10kΩ", 14, 7, 90, mapOf("resistance" to 10000.0)),
+                CircuitComponent("gnd1", ComponentType.GROUND, "GND", 9, 10, 0)
+            ),
+            wires = listOf(
+                WireSegment("w1", "v_in", "pos", "r_in", "p1"),
+                WireSegment("w2", "r_in", "p2", "u1", "nonInv"),
+                WireSegment("w3", "u1", "inv", "gnd1", "gnd"),
+                WireSegment("w4", "u1", "out", "r_load", "p1"),
+                WireSegment("w5", "v_in", "neg", "gnd1", "gnd"),
+                WireSegment("w6", "r_load", "p2", "gnd1", "gnd")
+            ),
+            probes = listOf(
+                ProbeChannel(1, "CH1: Vout", "u1", "out")
+            )
+        )
+
+        val drc = DrcEngine.analyze(zcd)
+        assertTrue("Open-loop ZCD should report feedback warning", drc.issues.any { it.id == "drc_opamp_open_loop_u1" })
+
+        val engine = SpiceEngine()
+        val frame = engine.solveCleanWindow(zcd, zcd.defaultTimePerDivSec)!!
+        val out = frame.metrics[1]!!
+        assertTrue("Comparator output should swing near +-5V, got Vpp=${out.peakToPeakV}", out.peakToPeakV > 8.5)
+    }
+
+    @Test
+    fun spiceRefusesToSimulateWhenWiringIsInvalid() {
+        val broken = CircuitDefinition(
+            id = "broken",
+            name = "Broken",
+            subtitle = "Test",
+            schematicSubtitle = "Test",
+            category = CircuitCategory.CUSTOM,
+            heroMetricTitle = "Test",
+            heroSubLabel = "Test",
+            badgeTop = "CH1",
+            badgeBottom = "ERR",
+            defaultTimePerDivSec = 0.001,
+            components = listOf(
+                CircuitComponent("v1", ComponentType.VOLTAGE_DC, "V1", 1, 1, 0, mapOf("voltage" to 5.0)),
+                CircuitComponent("r1", ComponentType.RESISTOR, "R1", 5, 1, 0, mapOf("resistance" to 1000.0)),
+                CircuitComponent("u1", ComponentType.OPAMP, "U1", 8, 5, 0)
+            ),
+            wires = listOf(
+                WireSegment("w1", "v1", "pos", "v1", "neg")
+            ),
+            probes = emptyList()
+        )
+
+        val report = DrcEngine.analyze(broken)
+        assertFalse(report.isPass)
+        assertTrue(report.issues.any { it.id == "drc_no_gnd" && it.severity == DrcSeverity.ERROR })
+        assertTrue(report.issues.any { it.id == "drc_short_v1" && it.severity == DrcSeverity.ERROR })
+        assertTrue(report.issues.any { it.id == "drc_no_probe" && it.severity == DrcSeverity.ERROR })
+        assertTrue(report.issues.any { it.id.startsWith("drc_float_r1") && it.severity == DrcSeverity.ERROR })
+
+        val engine = SpiceEngine()
+        val blockedFrame = engine.solveCleanWindow(broken, 0.001)
+        assertEquals(null, blockedFrame)
+    }
+
+    @Test
+    fun unpowered555WithZeroVoltSupplyProducesZeroOutput() {
+        val unpowered555 = CircuitDefinition(
+            id = "unpowered_555",
+            name = "555 0V",
+            subtitle = "Test",
+            schematicSubtitle = "Test",
+            category = CircuitCategory.TIMERS_OSCILLATORS,
+            heroMetricTitle = "Test",
+            heroSubLabel = "Test",
+            badgeTop = "555",
+            badgeBottom = "OFF",
+            defaultTimePerDivSec = 0.005,
+            components = listOf(
+                CircuitComponent("vcc", ComponentType.VOLTAGE_DC, "0V", 1, 6, 0, mapOf("voltage" to 0.0)),
+                CircuitComponent("r1", ComponentType.RESISTOR, "290Ω", 4, 3, 90, mapOf("resistance" to 290.0)),
+                CircuitComponent("r2", ComponentType.RESISTOR, "290Ω", 4, 7, 90, mapOf("resistance" to 290.0)),
+                CircuitComponent("c1", ComponentType.CAPACITOR, "5µF", 4, 11, 90, mapOf("capacitance" to 5e-6)),
+                CircuitComponent("u1", ComponentType.TIMER_555, "555", 10, 6, 0),
+                CircuitComponent("gnd1", ComponentType.GROUND, "GND", 10, 14, 0)
+            ),
+            wires = listOf(
+                WireSegment("w1", "vcc", "pos", "u1", "vcc"),
+                WireSegment("w2", "u1", "vcc", "u1", "rst"),
+                WireSegment("w3", "vcc", "pos", "r1", "p1"),
+                WireSegment("w4", "r1", "p2", "u1", "dis"),
+                WireSegment("w5", "r1", "p2", "r2", "p1"),
+                WireSegment("w6", "r2", "p2", "u1", "thr"),
+                WireSegment("w7", "u1", "thr", "u1", "trig"),
+                WireSegment("w8", "r2", "p2", "c1", "p1"),
+                WireSegment("w9", "u1", "out", "u1", "out"),
+                WireSegment("w11", "vcc", "neg", "gnd1", "gnd"),
+                WireSegment("w12", "c1", "p2", "gnd1", "gnd"),
+                WireSegment("w13", "u1", "gnd", "gnd1", "gnd")
+            ),
+            probes = listOf(ProbeChannel(1, "CH1: Out", "u1", "out"))
+        )
+
+        val engine = SpiceEngine()
+        val frame = engine.solveCleanWindow(unpowered555, 0.005)!!
+        assertTrue("0V supplied 555 must not oscillate", frame.metrics[1]!!.peakToPeakV < 0.01)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun mapToCircuit(cMap: Map<*, *>): CircuitDefinition {
+        val comps = (cMap["components"] as List<Map<*, *>>).map { cm ->
+            val rawParams = (cm["params"] as? Map<*, *>) ?: emptyMap<Any, Any>()
+            val params = rawParams.entries.associate { (k, v) -> k.toString() to (v as Number).toDouble() }
+            CircuitComponent(
+                id = cm["id"].toString(),
+                type = ComponentType.valueOf(cm["type"].toString()),
+                label = cm["label"].toString(),
+                gridX = (cm["gridX"] as Number).toInt(),
+                gridY = (cm["gridY"] as Number).toInt(),
+                rotation = (cm["rotation"] as? Number)?.toInt() ?: 0,
+                params = params
+            )
+        }
+        val wires = (cMap["wires"] as List<Map<*, *>>).map { wm ->
+            val wps = (wm["waypoints"] as? List<Map<*, *>>)?.map {
+                GridPoint((it["x"] as Number).toInt(), (it["y"] as Number).toInt())
+            } ?: emptyList()
+            WireSegment(
+                id = wm["id"].toString(),
+                fromCompId = wm["fromCompId"].toString(),
+                fromPin = wm["fromPin"].toString(),
+                toCompId = wm["toCompId"].toString(),
+                toPin = wm["toPin"].toString(),
+                waypoints = wps
+            )
+        }
+        val probes = (cMap["probes"] as List<Map<*, *>>).map { pm ->
+            val modeStr = pm["mode"]?.toString() ?: "VOLTAGE"
+            ProbeChannel(
+                channelIndex = (pm["channelIndex"] as Number).toInt(),
+                name = pm["name"].toString(),
+                targetCompId = pm["targetCompId"].toString(),
+                targetPin = pm["targetPin"].toString(),
+                isDigitalLane = (pm["isDigitalLane"] as? Boolean) ?: false,
+                mode = ProbeMode.valueOf(modeStr)
+            )
+        }
+        return CircuitDefinition(
+            id = cMap["id"].toString(),
+            name = cMap["name"].toString(),
+            subtitle = cMap["subtitle"].toString(),
+            schematicSubtitle = cMap["schematicSubtitle"].toString(),
+            category = CircuitCategory.valueOf(cMap["category"].toString()),
+            heroMetricTitle = cMap["heroMetricTitle"].toString(),
+            heroSubLabel = cMap["heroSubLabel"].toString(),
+            badgeTop = cMap["badgeTop"].toString(),
+            badgeBottom = cMap["badgeBottom"].toString(),
+            defaultTimePerDivSec = (cMap["defaultTimePerDivSec"] as Number).toDouble(),
+            isDigitalTimeline = (cMap["isDigitalTimeline"] as? Boolean) ?: false,
+            components = comps,
+            wires = wires,
+            probes = probes
+        )
+    }
+
+    /** Minimal dependency-free JSON parser for pure JVM testing without Android org.json stubs. */
+    private object SimpleJson {
+        fun parse(src: String): Any? {
+            val state = Parser(src)
+            return state.readValue()
+        }
+
+        private class Parser(private val s: String) {
+            private var i = 0
+            private fun skipWs() {
+                while (i < s.length && s[i].isWhitespace()) i++
+            }
+            fun readValue(): Any? {
+                skipWs()
+                return when (s[i]) {
+                    '{' -> readObject()
+                    '[' -> readArray()
+                    '"' -> readString()
+                    't', 'f' -> readBool()
+                    'n' -> { i += 4; null }
+                    else -> readNumber()
+                }
+            }
+            private fun readObject(): Map<String, Any?> {
+                i++ // '{'
+                val map = LinkedHashMap<String, Any?>()
+                skipWs()
+                if (s[i] == '}') { i++; return map }
+                while (i < s.length) {
+                    skipWs()
+                    val key = readString()
+                    skipWs()
+                    i++ // ':'
+                    val valObj = readValue()
+                    map[key] = valObj
+                    skipWs()
+                    if (s[i] == ',') i++ else if (s[i] == '}') { i++; break }
+                }
+                return map
+            }
+            private fun readArray(): List<Any?> {
+                i++ // '['
+                val list = ArrayList<Any?>()
+                skipWs()
+                if (s[i] == ']') { i++; return list }
+                while (i < s.length) {
+                    list.add(readValue())
+                    skipWs()
+                    if (s[i] == ',') i++ else if (s[i] == ']') { i++; break }
+                }
+                return list
+            }
+            private fun readString(): String {
+                i++ // '"'
+                val sb = StringBuilder()
+                while (i < s.length && s[i] != '"') {
+                    if (s[i] == '\\') {
+                        i++
+                        when (s[i]) {
+                            'u' -> { sb.append(s.substring(i + 1, i + 5).toInt(16).toChar()); i += 4 }
+                            'n' -> sb.append('\n')
+                            else -> sb.append(s[i])
+                        }
+                    } else sb.append(s[i])
+                    i++
+                }
+                i++ // '"'
+                return sb.toString()
+            }
+            private fun readBool(): Boolean = if (s.startsWith("true", i)) { i += 4; true } else { i += 5; false }
+            private fun readNumber(): Number {
+                val start = i
+                while (i < s.length && s[i] in "-0123456789.eE+") i++
+                val str = s.substring(start, i)
+                return if ('.' in str || 'e' in str || 'E' in str) str.toDouble() else str.toLong()
+            }
+        }
+    }
+}
