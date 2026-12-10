@@ -545,8 +545,16 @@ fun ComponentPropertySheet(
                 component.params.forEach { (key, value) ->
                     val (minVal, maxVal, unit) = when (key) {
                         "resistance" -> if (value >= 100000.0) Triple(10000.0, 10000000.0, "Ω") else Triple(50.0, 100000.0, "Ω")
-                        "capacitance" -> if (value >= 1e-6) Triple(1e-6, 1000e-6, "µF") else Triple(1e-9, 1e-6, "nF")
-                        "inductance" -> if (value >= 0.1) Triple(0.1, 20.0, "H") else Triple(10e-6, 100e-3, "mH")
+                        "capacitance" -> when {
+                            value >= 1e-6 -> Triple(1e-6, 1000e-6, "µF")
+                            value >= 1e-9 -> Triple(1e-9, 1e-6, "nF")
+                            else -> Triple(10e-12, 1000e-12, "pF")
+                        }
+                        "inductance" -> when {
+                            value >= 0.1 -> Triple(0.1, 20.0, "H")
+                            value >= 1e-5 -> Triple(10e-6, 100e-3, "mH")
+                            else -> Triple(10e-9, 1000e-9, "nH")
+                        }
                         "frequency" -> when {
                             value <= 50.0 -> Triple(0.5, 50.0, "Hz")
                             value <= 5000.0 -> Triple(10.0, 5000.0, "Hz")

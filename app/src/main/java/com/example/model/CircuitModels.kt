@@ -30,7 +30,14 @@ enum class ComponentType(
     LOGIC_AND("AND Gate", "AND", "U", listOf("a", "b", "out")),
     LOGIC_OR("OR Gate", "OR", "U", listOf("a", "b", "out")),
     LOGIC_NOT("NOT Inverter", "INV", "U", listOf("a", "out")),
-    LOGIC_XOR("XOR Gate", "XOR", "U", listOf("a", "b", "out"))
+    LOGIC_XOR("XOR Gate", "XOR", "U", listOf("a", "b", "out")),
+    VOLTMETER("Voltmeter", "VM", "VM", listOf("pos", "neg")),
+    ADC_4BIT("4-Bit ADC", "ADC", "U", listOf("in", "clock", "a", "b", "c", "d")),
+    DAC_4BIT("4-Bit DAC", "DAC", "U", listOf("a", "b", "c", "d", "out")),
+    SEVEN_SEG_DECODER("7-Seg Decoder", "DEC", "U", listOf("a", "b", "c", "d", "sa", "sb", "sc", "sd", "se", "sf", "sg")),
+    SEVEN_SEG_DISPLAY("7-Seg Display", "SEG", "DS", listOf("sa", "sb", "sc", "sd", "se", "sf", "sg", "gnd")),
+    SPDT_RELAY("SPDT Relay", "RLY", "K", listOf("coilP", "coilN", "com", "nc", "no")),
+    TRANSFORMER("1:1 Transformer", "XFMR", "T", listOf("p1", "p2", "s1", "s2"))
 }
 
 enum class CircuitCategory(val title: String, val badge: String) {
@@ -72,17 +79,34 @@ data class CircuitComponent(
                 "pos" to (0 to -2),
                 "neg" to (0 to 2)
             )
+            ComponentType.VOLTMETER -> mapOf(
+                "pos" to (0 to -2),
+                "neg" to (0 to 2)
+            )
             ComponentType.NPN_BJT,
-            ComponentType.NMOS -> mapOf(
-                type.pins[0] to (1 to -2),
-                type.pins[1] to (-2 to 0),
-                type.pins[2] to (1 to 2)
-            )
-            ComponentType.OPAMP -> mapOf(
-                "nonInv" to (-2 to -1),
-                "inv" to (-2 to 1),
-                "out" to (2 to 0)
-            )
+            ComponentType.NMOS -> {
+                val baseRaw = mapOf(
+                    type.pins[0] to (1 to -2),
+                    type.pins[1] to (-2 to 0),
+                    type.pins[2] to (1 to 2)
+                )
+                if ((params["mirror"] ?: 0.0) >= 0.5) {
+                    baseRaw.mapValues { (_, pt) -> -pt.first to pt.second }
+                } else baseRaw
+            }
+            ComponentType.OPAMP -> if ((params["flipInputs"] ?: 0.0) >= 0.5) {
+                mapOf(
+                    "inv" to (-2 to -1),
+                    "nonInv" to (-2 to 1),
+                    "out" to (2 to 0)
+                )
+            } else {
+                mapOf(
+                    "nonInv" to (-2 to -1),
+                    "inv" to (-2 to 1),
+                    "out" to (2 to 0)
+                )
+            }
             ComponentType.TIMER_555 -> mapOf(
                 "vcc" to (0 to -3),
                 "rst" to (3 to -2),
@@ -115,6 +139,62 @@ data class CircuitComponent(
             ComponentType.LOGIC_NOT -> mapOf(
                 "a" to (-2 to 0),
                 "out" to (2 to 0)
+            )
+            ComponentType.ADC_4BIT -> mapOf(
+                "in" to (-2 to -1),
+                "clock" to (-2 to 2),
+                "a" to (2 to -1),
+                "b" to (2 to 0),
+                "c" to (2 to 1),
+                "d" to (2 to 2)
+            )
+            ComponentType.DAC_4BIT -> mapOf(
+                "a" to (-2 to -1),
+                "b" to (-2 to 0),
+                "c" to (-2 to 1),
+                "d" to (-2 to 2),
+                "out" to (2 to -1)
+            )
+            ComponentType.SEVEN_SEG_DECODER -> mapOf(
+                "a" to (-2 to -3),
+                "b" to (-2 to -2),
+                "c" to (-2 to -1),
+                "d" to (-2 to 0),
+                "sa" to (2 to -3),
+                "sb" to (2 to -2),
+                "sc" to (2 to -1),
+                "sd" to (2 to 0),
+                "se" to (2 to 1),
+                "sf" to (2 to 2),
+                "sg" to (2 to 3)
+            )
+            ComponentType.SEVEN_SEG_DISPLAY -> mapOf(
+                "sa" to (-3 to -3),
+                "sb" to (-3 to -2),
+                "sc" to (-3 to -1),
+                "sd" to (-3 to 0),
+                "se" to (-3 to 1),
+                "sf" to (-3 to 2),
+                "sg" to (-3 to 3),
+                "gnd" to (3 to 0)
+            )
+            ComponentType.SPDT_RELAY -> {
+                val rawRelay = mapOf(
+                    "coilP" to (-2 to -2),
+                    "coilN" to (-2 to 2),
+                    "com" to (2 to -2),
+                    "no" to (1 to 2),
+                    "nc" to (3 to 2)
+                )
+                if ((params["mirror"] ?: 0.0) >= 0.5) {
+                    rawRelay.mapValues { (_, pt) -> -pt.first to pt.second }
+                } else rawRelay
+            }
+            ComponentType.TRANSFORMER -> mapOf(
+                "p1" to (-1 to -2),
+                "p2" to (-1 to 2),
+                "s1" to (1 to -2),
+                "s2" to (1 to 2)
             )
         }
         return raw.mapValues { (_, offset) ->
@@ -225,5 +305,6 @@ data class SimulationFrame(
     val metrics: Map<Int, ProbeMetrics>,
     val timePerDivSec: Double,
     val totalSimTimeSec: Double,
-    val solverIterationsAvg: Double
+    val solverIterationsAvg: Double,
+    val sevenSegMasks: Map<String, Int> = emptyMap()
 )

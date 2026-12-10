@@ -92,6 +92,7 @@ object EngineeringFormat {
 
     fun formatTimePerDiv(sec: Double): String {
         return when {
+            sec < 1e-6 -> String.format(Locale.US, "%.0f ns/div", sec * 1e9)
             sec < 1e-3 -> String.format(Locale.US, "%.0f µs/div", sec * 1e6)
             sec < 1.0 -> String.format(Locale.US, "%.0f ms/div", sec * 1000.0)
             else -> String.format(Locale.US, "%.1f s/div", sec).replace(".0 s/div", " s/div")
@@ -106,6 +107,8 @@ object EngineeringFormat {
                 else String.format(Locale.US, "%.2f µF", uf)
             }
             "nF" -> String.format(Locale.US, "%.1f nF", rawValue * 1e9)
+            "pF" -> String.format(Locale.US, "%.0f pF", rawValue * 1e12)
+            "nH" -> String.format(Locale.US, "%.0f nH", rawValue * 1e9)
             "mH" -> String.format(Locale.US, "%.1f mH", rawValue * 1e3)
             "H" -> String.format(Locale.US, "%.2f H", rawValue)
             "kHz" -> String.format(Locale.US, "%.1f kHz", rawValue / 1e3)

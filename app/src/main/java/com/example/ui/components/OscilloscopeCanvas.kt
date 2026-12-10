@@ -126,7 +126,7 @@ fun OscilloscopeCanvas(
             rawIMin = -0.01
             rawIMax = 0.01
         }
-        val vSpan = max(0.5, rawVMax - rawVMin)
+        val vSpan = max(0.05, rawVMax - rawVMin)
         val vPad = vSpan * 0.18
         val vMin = rawVMin - vPad
         val vMax = rawVMax + vPad

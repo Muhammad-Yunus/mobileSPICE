@@ -7,39 +7,26 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.ui.AppScreen
 import com.example.ui.WaveCraftViewModel
 import com.example.ui.screens.CircuitRegistrySheet
 import com.example.ui.screens.ComponentPaletteSheet
 import com.example.ui.screens.ComponentPropertySheet
 import com.example.ui.screens.DrcReportSheet
 import com.example.ui.screens.JsonExportSheet
-import com.example.ui.screens.SchematicScreen
-import com.example.ui.screens.ScopeScreen
 import com.example.ui.screens.StatsAndSlidersSheet
+import com.example.ui.screens.UnifiedLabScreen
 import com.example.ui.theme.MatteBackground
-import com.example.ui.theme.MatteBorderSubtle
 import com.example.ui.theme.WaveCraftTheme
 
 class MainActivity : ComponentActivity() {
@@ -65,129 +52,50 @@ fun WaveCraftApp(
     val activeCircuit = state.activeCircuit
     var showSelectedCompSheet by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = state.activeScreen == AppScreen.SCHEMATIC) {
-        viewModel.switchScreen(AppScreen.SCOPE)
+    BackHandler(enabled = state.isManualEditMode) {
+        viewModel.toggleManualEditMode()
     }
 
-    BoxWithConstraints(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MatteBackground)
     ) {
-        val isExpandedTablet = maxWidth >= 840.dp
-
-        if (isExpandedTablet) {
-            // Canonical Dual-Pane Tablet/Foldable View matching the dual-screen layout
-            Row(modifier = Modifier.fillMaxSize()) {
-                ScopeScreen(
-                    state = state,
-                    onOpenRegistry = { viewModel.setShowRegistrySheet(true) },
-                    onCycleFocusChannel = viewModel::cycleFocusedChannel,
-                    onOpenStats = { viewModel.setShowStatsSheet(true) },
-                    onToggleSimulate = viewModel::toggleSimulation,
-                    onCursorChange = viewModel::updateCursorNormX,
-                    onPreviousPreset = viewModel::previousCircuit,
-                    onNextPreset = viewModel::nextCircuit,
-                    onCycleTimebase = viewModel::cycleTimebase,
-                    onSwitchToSchematic = { viewModel.toggleManualEditMode() },
-                    onFixWiringInSchematic = viewModel::openSchematicForFix,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                )
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .fillMaxHeight()
-                        .background(MatteBorderSubtle)
-                )
-                SchematicScreen(
-                    state = state,
-                    onSwitchToScope = { viewModel.switchScreen(AppScreen.SCOPE) },
-                    onToggleManualEdit = viewModel::toggleManualEditMode,
-                    onSetBuilderTool = viewModel::setBuilderTool,
-                    onOpenComponentPalette = { viewModel.setShowComponentPalette(true) },
-                    onTapGridCell = viewModel::placeComponentAt,
-                    onTapComponent = { compId ->
-                        if (state.isManualEditMode) {
-                            if (state.selectedComponentId == compId) {
-                                showSelectedCompSheet = true
-                            } else {
-                                viewModel.selectComponent(compId)
-                            }
-                        } else {
-                            viewModel.selectComponent(compId)
-                            showSelectedCompSheet = true
-                        }
-                    },
-                    onTapPin = viewModel::onPinTapped,
-                    onRotateSelected = viewModel::rotateSelectedComponent,
-                    onUnwireSelected = viewModel::unwireSelectedComponent,
-                    onDeleteSelected = viewModel::deleteSelectedComponent,
-                    onSelectProbeSlot = viewModel::setFocusedChannel,
-                    onOpenDrcSheet = { viewModel.setShowDrcSheet(true) },
-                    onOpenStatsSheet = { viewModel.setShowStatsSheet(true) },
-                    onOpenRegistrySheet = { viewModel.setShowRegistrySheet(true) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                )
-            }
-        } else {
-            // Handheld Dual-View Screen Switcher
-            AnimatedContent(
-                targetState = state.activeScreen,
-                transitionSpec = {
-                    fadeIn(tween(220)) togetherWith fadeOut(tween(180))
-                },
-                label = "ScreenTransition"
-            ) { screen ->
-                when (screen) {
-                    AppScreen.SCOPE -> ScopeScreen(
-                        state = state,
-                        onOpenRegistry = { viewModel.setShowRegistrySheet(true) },
-                        onCycleFocusChannel = viewModel::cycleFocusedChannel,
-                        onOpenStats = { viewModel.setShowStatsSheet(true) },
-                        onToggleSimulate = viewModel::toggleSimulation,
-                        onCursorChange = viewModel::updateCursorNormX,
-                        onPreviousPreset = viewModel::previousCircuit,
-                        onNextPreset = viewModel::nextCircuit,
-                        onCycleTimebase = viewModel::cycleTimebase,
-                        onSwitchToSchematic = { viewModel.switchScreen(AppScreen.SCHEMATIC) },
-                        onFixWiringInSchematic = viewModel::openSchematicForFix
-                    )
-
-                    AppScreen.SCHEMATIC -> SchematicScreen(
-                        state = state,
-                        onSwitchToScope = { viewModel.switchScreen(AppScreen.SCOPE) },
-                        onToggleManualEdit = viewModel::toggleManualEditMode,
-                        onSetBuilderTool = viewModel::setBuilderTool,
-                        onOpenComponentPalette = { viewModel.setShowComponentPalette(true) },
-                        onTapGridCell = viewModel::placeComponentAt,
-                        onTapComponent = { compId ->
-                            if (state.isManualEditMode) {
-                                if (state.selectedComponentId == compId) {
-                                    showSelectedCompSheet = true
-                                } else {
-                                    viewModel.selectComponent(compId)
-                                }
-                            } else {
-                                viewModel.selectComponent(compId)
-                                showSelectedCompSheet = true
-                            }
-                        },
-                        onTapPin = viewModel::onPinTapped,
-                        onRotateSelected = viewModel::rotateSelectedComponent,
-                        onUnwireSelected = viewModel::unwireSelectedComponent,
-                        onDeleteSelected = viewModel::deleteSelectedComponent,
-                        onSelectProbeSlot = viewModel::setFocusedChannel,
-                        onOpenDrcSheet = { viewModel.setShowDrcSheet(true) },
-                        onOpenStatsSheet = { viewModel.setShowStatsSheet(true) },
-                        onOpenRegistrySheet = { viewModel.setShowRegistrySheet(true) }
-                    )
+        UnifiedLabScreen(
+            state = state,
+            onOpenRegistry = { viewModel.setShowRegistrySheet(true) },
+            onCycleFocusChannel = viewModel::cycleFocusedChannel,
+            onSelectFocusChannel = viewModel::setFocusedChannel,
+            onOpenStats = { viewModel.setShowStatsSheet(true) },
+            onToggleSimulate = viewModel::toggleSimulation,
+            onCursorChange = viewModel::updateCursorNormX,
+            onPreviousPreset = viewModel::previousCircuit,
+            onNextPreset = viewModel::nextCircuit,
+            onCycleTimebase = viewModel::cycleTimebase,
+            onCycleSplitMode = viewModel::cycleSplitLayoutMode,
+            onFixWiringInSchematic = viewModel::openSchematicForFix,
+            onToggleManualEdit = viewModel::toggleManualEditMode,
+            onSetBuilderTool = viewModel::setBuilderTool,
+            onOpenComponentPalette = { viewModel.setShowComponentPalette(true) },
+            onTapGridCell = viewModel::placeComponentAt,
+            onTapComponent = { compId ->
+                if (state.isManualEditMode) {
+                    if (state.selectedComponentId == compId) {
+                        showSelectedCompSheet = true
+                    } else {
+                        viewModel.selectComponent(compId)
+                    }
+                } else {
+                    viewModel.selectComponent(compId)
+                    showSelectedCompSheet = true
                 }
-            }
-        }
+            },
+            onTapPin = viewModel::onPinTapped,
+            onRotateSelected = viewModel::rotateSelectedComponent,
+            onUnwireSelected = viewModel::unwireSelectedComponent,
+            onDeleteSelected = viewModel::deleteSelectedComponent,
+            onOpenDrcSheet = { viewModel.setShowDrcSheet(true) }
+        )
 
         // Bottom Sheets
         if (state.showStatsSheet && activeCircuit != null) {

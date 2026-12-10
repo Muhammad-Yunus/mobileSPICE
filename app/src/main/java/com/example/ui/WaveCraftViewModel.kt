@@ -25,14 +25,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-enum class AppScreen { SCOPE, SCHEMATIC }
-
 enum class BuilderTool { SELECT_MOVE, WIRE, PROBE }
+
+enum class SplitLayoutMode { BALANCED, WAVEFORM_FOCUS, SCHEMATIC_FOCUS }
 
 data class WaveCraftUiState(
     val circuits: List<CircuitDefinition> = emptyList(),
     val selectedCircuitIndex: Int = 0,
-    val activeScreen: AppScreen = AppScreen.SCOPE,
+    val splitLayoutMode: SplitLayoutMode = SplitLayoutMode.BALANCED,
     val isRunning: Boolean = true,
     val timePerDivSec: Double = 0.0001,
     val cursorNormX: Float = 0.50f,
@@ -62,7 +62,7 @@ class WaveCraftViewModel(application: Application) : AndroidViewModel(applicatio
     private val solverMutex = Mutex()
 
     private val timebaseOptions = listOf(
-        50e-6, 100e-6, 250e-6, 500e-6, 1e-3, 2e-3, 5e-3, 10e-3, 50e-3, 100e-3, 250e-3, 500e-3, 1.0, 2.0, 5.0
+        100e-9, 500e-9, 1e-6, 10e-6, 50e-6, 100e-6, 250e-6, 500e-6, 1e-3, 2e-3, 5e-3, 10e-3, 50e-3, 100e-3, 250e-3, 500e-3, 1.0, 2.0, 5.0
     )
 
     private val _uiState = MutableStateFlow(WaveCraftUiState())
@@ -147,14 +147,14 @@ class WaveCraftViewModel(application: Application) : AndroidViewModel(applicatio
         selectCircuit(prev)
     }
 
-    fun switchScreen(screen: AppScreen) {
-        _uiState.update { it.copy(activeScreen = screen) }
-    }
-
-    fun toggleScreen() {
+    fun cycleSplitLayoutMode() {
         _uiState.update {
-            val next = if (it.activeScreen == AppScreen.SCOPE) AppScreen.SCHEMATIC else AppScreen.SCOPE
-            it.copy(activeScreen = next)
+            val next = when (it.splitLayoutMode) {
+                SplitLayoutMode.BALANCED -> SplitLayoutMode.WAVEFORM_FOCUS
+                SplitLayoutMode.WAVEFORM_FOCUS -> SplitLayoutMode.SCHEMATIC_FOCUS
+                SplitLayoutMode.SCHEMATIC_FOCUS -> SplitLayoutMode.BALANCED
+            }
+            it.copy(splitLayoutMode = next)
         }
     }
 
@@ -175,7 +175,7 @@ class WaveCraftViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun cycleTimebase() {
         val current = _uiState.value.timePerDivSec
-        val idx = timebaseOptions.indexOfFirst { kotlin.math.abs(it - current) < 1e-9 }
+        val idx = timebaseOptions.indexOfFirst { kotlin.math.abs(it - current) <= current * 0.05 }
         val next = if (idx >= 0) timebaseOptions[(idx + 1) % timebaseOptions.size] else 0.002
         viewModelScope.launch(Dispatchers.Default) {
             val circuit = _uiState.value.activeCircuit ?: return@launch
@@ -206,7 +206,7 @@ class WaveCraftViewModel(application: Application) : AndroidViewModel(applicatio
         updateActiveCircuit { circuit ->
             val syncAllSourcesFreq = paramKey == "frequency" &&
                 (circuit.id == "rlc_sine_response" || circuit.id == "rlc_square_response")
-            val syncZcdBias = circuit.id == "zero_crossing_detector" &&
+            val syncZcdBias = (circuit.id == "zero_crossing_detector" || circuit.id == "zero_crossing_window_500hz") &&
                 compId == "v_p" && paramKey == "voltage"
             val updatedComps = circuit.components.map { c ->
                 val shouldUpdate = c.id == compId ||
@@ -236,7 +236,7 @@ class WaveCraftViewModel(application: Application) : AndroidViewModel(applicatio
     fun openSchematicForFix() {
         _uiState.update {
             it.copy(
-                activeScreen = AppScreen.SCHEMATIC,
+                splitLayoutMode = if (it.splitLayoutMode == SplitLayoutMode.WAVEFORM_FOCUS) SplitLayoutMode.BALANCED else it.splitLayoutMode,
                 isManualEditMode = true,
                 builderTool = BuilderTool.WIRE,
                 pendingWireStart = null,
@@ -435,7 +435,6 @@ class WaveCraftViewModel(application: Application) : AndroidViewModel(applicatio
                 timePerDivSec = custom.defaultTimePerDivSec,
                 focusedChannelIndex = 1,
                 drcReport = drc,
-                activeScreen = AppScreen.SCHEMATIC,
                 isManualEditMode = true,
                 showRegistrySheet = false
             )
@@ -486,6 +485,11 @@ class WaveCraftViewModel(application: Application) : AndroidViewModel(applicatio
         ComponentType.OPAMP -> mapOf("railPos" to 5.0, "railNeg" to -5.0, "gain" to 40000.0)
         ComponentType.GILBERT_CELL -> mapOf("modIndex" to 0.85, "gain" to 1.0, "loAmp" to 1.0)
         ComponentType.DFF -> mapOf("vHigh" to 4.0, "vLow" to 0.0)
+        ComponentType.ADC_4BIT -> mapOf("vRef" to 10.0, "vLogicHigh" to 5.0)
+        ComponentType.DAC_4BIT -> mapOf("vRef" to 10.0)
+        ComponentType.SEVEN_SEG_DECODER -> mapOf("vLogicHigh" to 5.0)
+        ComponentType.SPDT_RELAY -> mapOf("vPullIn" to 2.0, "rOn" to 30.0, "rCoil" to 100.0)
+        ComponentType.TRANSFORMER -> mapOf("ratio" to 1.0, "rWind" to 5.0)
         else -> emptyMap()
     }
 
@@ -496,6 +500,13 @@ class WaveCraftViewModel(application: Application) : AndroidViewModel(applicatio
         ComponentType.VOLTAGE_DC -> "5V"
         ComponentType.VOLTAGE_AC -> "AC$index"
         ComponentType.VOLTAGE_PULSE -> "CLK$index"
+        ComponentType.VOLTMETER -> "VM$index"
+        ComponentType.ADC_4BIT -> "ADC$index"
+        ComponentType.DAC_4BIT -> "DAC$index"
+        ComponentType.SEVEN_SEG_DECODER -> "DEC$index"
+        ComponentType.SEVEN_SEG_DISPLAY -> "7SEG$index"
+        ComponentType.SPDT_RELAY -> "K$index"
+        ComponentType.TRANSFORMER -> "1:1"
         else -> "${type.defaultPrefix}$index"
     }
 }

@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.engine.DrcEngine
+import com.example.engine.OrthogonalWireRouter
 import com.example.engine.SpiceEngine
 import com.example.model.CircuitCategory
 import com.example.model.CircuitComponent
@@ -11,6 +12,7 @@ import com.example.model.GridPoint
 import com.example.model.ProbeChannel
 import com.example.model.ProbeMode
 import com.example.model.WireSegment
+import com.example.ui.components.SvgSchematicGenerator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -21,14 +23,14 @@ import java.io.File
 class SpiceAndDrcTest {
 
     @Test
-    fun allTenBuiltInRegistryCircuitsPassStrictDrcAndSimulateCleanly() {
+    fun allBuiltInRegistryCircuitsPassStrictDrcAndSimulateCleanly() {
         val file = File("src/main/res/raw/circuit_registry.json")
             .takeIf { it.exists() } ?: File("app/src/main/res/raw/circuit_registry.json")
         assertTrue("circuit_registry.json must exist", file.exists())
 
         val root = SimpleJson.parse(file.readText()) as Map<*, *>
         val rawCircuits = root["circuits"] as List<*>
-        assertEquals("Expected 10 built-in circuits", 10, rawCircuits.size)
+        assertEquals("Expected 18 built-in circuits", 18, rawCircuits.size)
 
         for (raw in rawCircuits) {
             val cMap = raw as Map<*, *>
@@ -67,6 +69,23 @@ class SpiceAndDrcTest {
             val drc = DrcEngine.analyze(circuit)
             val errTitles = drc.issues.filter { it.severity == DrcSeverity.ERROR }.joinToString { it.title }
             assertTrue("${circuit.id} failed DRC: $errTitles", drc.isPass)
+
+            // 3b. Orthogonal EDA wire routing & SVG generation must have 0 geometry defects
+            val routed = OrthogonalWireRouter.route(circuit)
+            assertTrue(
+                "${circuit.id} wire geometry errors: ${routed.diagnostics}",
+                routed.diagnostics.isClean
+            )
+            val svgDoc = SvgSchematicGenerator.generate(
+                circuit = circuit,
+                isManualEditMode = false,
+                selectedComponentId = null,
+                pendingWireStart = null,
+                isPlacingComponent = false,
+                sevenSegMasks = emptyMap()
+            )
+            assertTrue("${circuit.id} invalid SVG header", svgDoc.svgXml.startsWith("<svg "))
+            assertTrue("${circuit.id} invalid SVG footer", svgDoc.svgXml.endsWith("</svg>"))
 
             // 4. SPICE transient solve must produce valid non-NaN waveforms on all probes
             val engine = SpiceEngine()
@@ -163,6 +182,76 @@ class SpiceAndDrcTest {
                     assertTrue("DFF Q0 should be ~1 Hz, got $q0Freq", q0Freq in 0.8..1.25)
                     assertTrue("DFF Q1 should be ~0.5 Hz, got $q1Freq", q1Freq in 0.4..0.65)
                     assertTrue("DFF Q2/Q3 should be ~0.25 Hz, got $q3Freq", q3Freq in 0.18..0.35)
+                }
+                "rlc_triangle_response" -> {
+                    val vCap = frame.metrics[2]!!
+                    val vTri = frame.metrics[4]!!
+                    val vRes = frame.metrics[1]!!
+                    val vInd = frame.metrics[3]!!
+                    assertTrue("Triangle Vin should swing 0..1V, got min=${vTri.minV}, max=${vTri.maxV}", vTri.minV < 0.05 && vTri.maxV > 0.95)
+                    assertTrue("Triangle freq should be ~1 kHz, got ${vTri.frequencyHz}", vTri.frequencyHz in 850.0..1150.0)
+                    assertTrue("V(C) should ramp to ~0.40..0.55V, got ${vCap.maxV}", vCap.maxV in 0.35..0.58)
+                    assertTrue("V(R) should respond dynamically, Vpp=${vRes.peakToPeakV}", vRes.peakToPeakV > 0.4)
+                    assertTrue("V(L) should respond to slope reversals, Vpp=${vInd.peakToPeakV}", vInd.peakToPeakV > 0.25)
+                }
+                "pcm_encoding_decoding" -> {
+                    val clk = frame.metrics[4]!!
+                    val analogIn = frame.metrics[1]!!
+                    val dacOut = frame.metrics[2]!!
+                    assertTrue("PCM clock should be ~10 kHz, got ${clk.frequencyHz}", clk.frequencyHz in 8500.0..11500.0)
+                    assertTrue("Analog two-tone input should span > 6Vpp, got ${analogIn.peakToPeakV}", analogIn.peakToPeakV > 6.0)
+                    assertTrue("DAC staircase output should span > 5Vpp, got ${dacOut.peakToPeakV}", dacOut.peakToPeakV > 5.0)
+                    assertTrue("7-segment display mask should be populated", frame.sevenSegMasks.containsKey("u_disp"))
+                }
+                "ook_modulator" -> {
+                    val demod = frame.metrics[1]!!
+                    val carrier = frame.metrics[2]!!
+                    assertTrue("OOK demodulated output should swing rail-to-rail (±5V), got Vpp=${demod.peakToPeakV}", demod.peakToPeakV > 9.0)
+                    assertTrue("OOK demod frequency should be ~125 Hz, got ${demod.frequencyHz}", demod.frequencyHz in 105.0..145.0)
+                    assertTrue("OOK carrier burst should swing ~±5V, got Vpp=${carrier.peakToPeakV}", carrier.peakToPeakV > 8.0)
+                    val samples = frame.channelSamples[2]!!
+                    val nearZeroCount = samples.count { kotlin.math.abs(it) < 0.25 }
+                    assertTrue("OOK carrier must clamp near 0V during OFF key intervals, nearZeroCount=$nearZeroCount", nearZeroCount > 150)
+                }
+                "colpitts_oscillator" -> {
+                    val rfOut = frame.metrics[4]!!
+                    assertTrue("Colpitts collector should oscillate > 2.5Vpp, got Vpp=${rfOut.peakToPeakV} (min=${rfOut.minV}, max=${rfOut.maxV})", rfOut.peakToPeakV > 2.5)
+                    assertTrue("Colpitts frequency should be ~45..65 MHz, got ${rfOut.frequencyHz / 1e6} MHz", rfOut.frequencyHz in 42e6..66e6)
+                }
+                "digital_modulation_techniques" -> {
+                    val ask = frame.metrics[1]!!
+                    val bpsk = frame.metrics[2]!!
+                    val fsk = frame.metrics[3]!!
+                    val key = frame.metrics[4]!!
+                    assertTrue("Keying pulse should swing 0..4V @ ~125Hz, got Vpp=${key.peakToPeakV}, f=${key.frequencyHz}", key.peakToPeakV > 3.5 && key.frequencyHz in 105.0..145.0)
+                    assertTrue("ASK output should swing ~±4.8V during mark, got Vpp=${ask.peakToPeakV}", ask.peakToPeakV > 8.5)
+                    val askNearZero = frame.channelSamples[1]!!.count { kotlin.math.abs(it) < 0.25 }
+                    assertTrue("ASK output must mute near 0V during space interval, nearZero=$askNearZero", askNearZero > 140)
+                    assertTrue("BPSK output should reach ~±4.8V @ ~2kHz, got max=${bpsk.maxV}, min=${bpsk.minV}, rms=${bpsk.rmsV}", bpsk.maxV in 4.4..5.05 && bpsk.minV in -5.05..-4.4 && bpsk.rmsV > 3.1)
+                    assertTrue("FSK output should swing ~±4.8V continuously, got Vpp=${fsk.peakToPeakV}, rms=${fsk.rmsV}", fsk.peakToPeakV > 8.8 && fsk.rmsV > 3.1)
+                }
+                "gilbert_multiplier_bjt" -> {
+                    val mod10k = frame.metrics[1]!!
+                    val lo200k = frame.metrics[3]!!
+                    val diffOut = frame.metrics[4]!!
+                    assertTrue("Modulation 10kHz input should be ±300mV @ ~10kHz, got max=${mod10k.maxV}, f=${mod10k.frequencyHz}", mod10k.maxV in 0.27..0.33 && mod10k.frequencyHz in 8500.0..11500.0)
+                    assertTrue("Carrier 200kHz input should be ±300mV @ ~200kHz, got max=${lo200k.maxV}, f=${lo200k.frequencyHz}", lo200k.maxV in 0.27..0.33 && lo200k.frequencyHz in 180e3..220e3)
+                    assertTrue("Gilbert differential DSB-SC output must swing > 1.2Vpp, got Vpp=${diffOut.peakToPeakV} (min=${diffOut.minV}, max=${diffOut.maxV})", diffOut.peakToPeakV > 1.2)
+                }
+                "precision_rectifier_hf" -> {
+                    val vin = frame.metrics[1]!!
+                    val vout = frame.metrics[2]!!
+                    assertTrue("Input 1kHz 100mV should swing ±100mV, got max=${vin.maxV}, min=${vin.minV}, f=${vin.frequencyHz}", vin.maxV in 0.085..0.115 && vin.minV in -0.115..-0.085 && vin.frequencyHz in 850.0..1150.0)
+                    assertTrue("Rectified output min should clamp near 0V, got ${vout.minV}", vout.minV >= -0.025)
+                    assertTrue("Rectified output max should track ~100mV, got ${vout.maxV}", vout.maxV in 0.08..0.115)
+                }
+                "zero_crossing_window_500hz" -> {
+                    val vin = frame.metrics[1]!!
+                    val pulse = frame.metrics[2]!!
+                    assertTrue("Input 500Hz ±3V should swing ±3V @ ~500Hz, got max=${vin.maxV}, min=${vin.minV}, f=${vin.frequencyHz}", vin.maxV > 2.8 && vin.minV < -2.8 && vin.frequencyHz in 420.0..580.0)
+                    assertTrue("ZCD pulse should reach ~5V at zero crossings, got max=${pulse.maxV}", pulse.maxV > 4.5)
+                    assertTrue("ZCD pulse should drop to 0V outside window, got min=${pulse.minV}", pulse.minV < 0.2)
+                    assertTrue("ZCD pulse duty should be narrow (<25%), got ${pulse.dutyCyclePercent}%", pulse.dutyCyclePercent < 25.0)
                 }
             }
 

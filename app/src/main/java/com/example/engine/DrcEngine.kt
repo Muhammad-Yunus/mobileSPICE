@@ -32,7 +32,8 @@ object DrcEngine {
 
         // 2. Floating / Open-Circuit Pins check (ERROR — open terminals break KCL/circuit continuity)
         val optionalPins = mapOf(
-            ComponentType.DFF to setOf("qbar")
+            ComponentType.DFF to setOf("qbar"),
+            ComponentType.SPDT_RELAY to setOf("nc", "no")
         )
         val icOutputPins = mapOf(
             ComponentType.DFF to setOf("q", "qbar"),
@@ -42,7 +43,10 @@ object DrcEngine {
             ComponentType.LOGIC_NOT to setOf("out"),
             ComponentType.OPAMP to setOf("out"),
             ComponentType.TIMER_555 to setOf("out", "dis"),
-            ComponentType.GILBERT_CELL to setOf("out")
+            ComponentType.GILBERT_CELL to setOf("out"),
+            ComponentType.ADC_4BIT to setOf("a", "b", "c", "d"),
+            ComponentType.DAC_4BIT to setOf("out"),
+            ComponentType.SEVEN_SEG_DECODER to setOf("sa", "sb", "sc", "sd", "se", "sf", "sg")
         )
         val probedPins = circuit.probes.map { PinRef(it.targetCompId, it.targetPin) }.toSet()
 
@@ -63,6 +67,21 @@ object DrcEngine {
                             severity = DrcSeverity.ERROR,
                             title = "Open Circuit: ${comp.label}.$pin",
                             detail = "${comp.type.displayName} (${comp.label}) terminal '$pin' is floating / unwired.",
+                            compId = comp.id
+                        )
+                    )
+                }
+            }
+            if (comp.type == ComponentType.SPDT_RELAY) {
+                val noWired = netlist.connectedPins.contains(PinRef(comp.id, "no"))
+                val ncWired = netlist.connectedPins.contains(PinRef(comp.id, "nc"))
+                if (!noWired && !ncWired) {
+                    issues.add(
+                        DrcIssue(
+                            id = "drc_float_${comp.id}_throw",
+                            severity = DrcSeverity.ERROR,
+                            title = "Open Circuit: ${comp.label} Contacts",
+                            detail = "Relay ${comp.label} must connect at least one switched contact ('no' or 'nc').",
                             compId = comp.id
                         )
                     )
@@ -97,15 +116,22 @@ object DrcEngine {
             val reachableNodes = findNodesConnectedToGround(circuit, netlist)
             for (comp in circuit.components) {
                 if (comp.type == ComponentType.GROUND) continue
-                val firstPin = comp.type.pins.firstOrNull() ?: continue
-                val node = netlist.nodeOf(comp.id, firstPin)
+                val checkPins = when (comp.type) {
+                    ComponentType.SPDT_RELAY -> listOf("coilP", "com")
+                    ComponentType.TRANSFORMER -> listOf("p1", "s1")
+                    else -> listOfNotNull(comp.type.pins.firstOrNull())
+                }
                 val allWired = comp.type.pins.all {
                     val ref = PinRef(comp.id, it)
                     it in (optionalPins[comp.type] ?: emptySet()) ||
                         netlist.connectedPins.contains(ref) ||
                         (it in (icOutputPins[comp.type] ?: emptySet()) && ref in probedPins)
                 }
-                if (allWired && node > 0 && !reachableNodes.contains(node)) {
+                if (allWired && checkPins.any { pin ->
+                        val n = netlist.nodeOf(comp.id, pin)
+                        n > 0 && !reachableNodes.contains(n)
+                    }
+                ) {
                     issues.add(
                         DrcIssue(
                             id = "drc_isolated_${comp.id}",
@@ -256,6 +282,47 @@ object DrcEngine {
                 ComponentType.LOGIC_NOT -> {
                     val nOut = netlist.nodeOf(comp.id, "out")
                     link(0, nOut)
+                }
+                ComponentType.VOLTMETER -> {
+                    val nPos = netlist.nodeOf(comp.id, "pos")
+                    val nNeg = netlist.nodeOf(comp.id, "neg")
+                    link(nPos, nNeg)
+                }
+                ComponentType.ADC_4BIT -> {
+                    val nIn = netlist.nodeOf(comp.id, "in")
+                    val nClk = netlist.nodeOf(comp.id, "clock")
+                    link(nIn, nClk)
+                    for (bitPin in listOf("a", "b", "c", "d")) {
+                        link(0, netlist.nodeOf(comp.id, bitPin))
+                    }
+                }
+                ComponentType.DAC_4BIT -> {
+                    link(0, netlist.nodeOf(comp.id, "out"))
+                    val bits = listOf("a", "b", "c", "d").map { netlist.nodeOf(comp.id, it) }
+                    for (i in 0 until bits.size - 1) link(bits[i], bits[i + 1])
+                }
+                ComponentType.SEVEN_SEG_DECODER -> {
+                    val inPins = listOf("a", "b", "c", "d").map { netlist.nodeOf(comp.id, it) }
+                    for (i in 0 until inPins.size - 1) link(inPins[i], inPins[i + 1])
+                    for (seg in listOf("sa", "sb", "sc", "sd", "se", "sf", "sg")) {
+                        link(0, netlist.nodeOf(comp.id, seg))
+                    }
+                }
+                ComponentType.SEVEN_SEG_DISPLAY -> {
+                    val nGnd = netlist.nodeOf(comp.id, "gnd")
+                    for (seg in listOf("sa", "sb", "sc", "sd", "se", "sf", "sg")) {
+                        link(nGnd, netlist.nodeOf(comp.id, seg))
+                    }
+                }
+                ComponentType.SPDT_RELAY -> {
+                    link(netlist.nodeOf(comp.id, "coilP"), netlist.nodeOf(comp.id, "coilN"))
+                    val nCom = netlist.nodeOf(comp.id, "com")
+                    link(nCom, netlist.nodeOf(comp.id, "no"))
+                    link(nCom, netlist.nodeOf(comp.id, "nc"))
+                }
+                ComponentType.TRANSFORMER -> {
+                    link(netlist.nodeOf(comp.id, "p1"), netlist.nodeOf(comp.id, "p2"))
+                    link(netlist.nodeOf(comp.id, "s1"), netlist.nodeOf(comp.id, "s2"))
                 }
                 else -> {
                     for (i in 0 until nodes.size - 1) {
