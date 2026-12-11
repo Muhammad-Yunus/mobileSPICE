@@ -111,16 +111,20 @@ class SpiceEngine {
 
         val hasBjt = circuit.components.any { it.type == ComponentType.NPN_BJT }
         val hasAcOrPulse = circuit.components.any { it.type == ComponentType.VOLTAGE_AC || it.type == ComponentType.VOLTAGE_PULSE }
-        val useTrapezoidal = hasBjt || sampleDt < 1e-7
+        val useTrapezoidal = (hasBjt && !hasAcOrPulse) || sampleDt < 1e-7
 
         if (needsFullSweep) {
             reset()
             lastCircuitKey = circuitKey
             initializeBuffers(circuit)
-            if (hasBjt) {
-                // Solve DC operating point first so large bias/bypass caps (e.g. 100 nF / 1 uF) sit at steady bias before transient
+            val has555Ctrl = circuit.components.any {
+                it.type == ComponentType.TIMER_555 && netlist.nodeOf(it.id, "ctrl") > 0
+            }
+            val hasNmos = circuit.components.any { it.type == ComponentType.NMOS }
+            if (hasBjt || has555Ctrl || hasNmos) {
+                // Solve DC operating point first so large bias/bypass caps (e.g. 100 nF / 1 uF / 10 uF ctrl) sit at steady bias before transient
                 solveTimeStep(circuit, netlist, t = 0.0, dt = 1e4, isDcOp = true, useTrapezoidal = false)
-                if (!hasAcOrPulse) {
+                if (hasBjt && !hasAcOrPulse) {
                     for (comp in circuit.components) {
                         if (comp.type == ComponentType.INDUCTOR) {
                             indPrevCurrent[comp.id] = (indPrevCurrent[comp.id] ?: 0.0) + 1e-4
@@ -138,6 +142,7 @@ class SpiceEngine {
             repeat(settleSamples) {
                 advanceSingleSample(circuit, netlist, sampleDt, subSteps, record = false, useTrapezoidal = useTrapezoidal)
             }
+            settleSlowCouplingCapacitors(circuit, netlist, totalWindowSec, sampleDt, subSteps, useTrapezoidal)
             // Fill the full 500-sample circular buffer
             repeat(BUFFER_SIZE) {
                 advanceSingleSample(circuit, netlist, sampleDt, subSteps, record = true, useTrapezoidal = useTrapezoidal)
@@ -206,6 +211,11 @@ class SpiceEngine {
             }
         }
 
+        val nodeVoltageMap = HashMap<Int, Double>(netlist.numNodes)
+        for (nodeIdx in 1..netlist.numNodes) {
+            nodeVoltageMap[nodeIdx] = getNodeVoltage(nodeIdx)
+        }
+
         return SimulationFrame(
             timeSamples = relativeTime,
             channelSamples = orderedChannels,
@@ -213,7 +223,8 @@ class SpiceEngine {
             timePerDivSec = timePerDivSec,
             totalSimTimeSec = simTime,
             solverIterationsAvg = 3.2,
-            sevenSegMasks = sevenSegMasks
+            sevenSegMasks = sevenSegMasks,
+            nodeVoltages = nodeVoltageMap
         )
     }
 
@@ -244,6 +255,103 @@ class SpiceEngine {
                 it.type == ComponentType.NPN_BJT ||
                 it.type == ComponentType.ADC_4BIT ||
                 it.type == ComponentType.DAC_4BIT
+        }
+    }
+
+    /**
+     * Uses two short 1-period shooting passes to compute the exact periodic steady-state DC voltage
+     * across large AC-coupling capacitors whose RC time constant greatly exceeds the scope window.
+     */
+    private fun settleSlowCouplingCapacitors(
+        circuit: CircuitDefinition,
+        netlist: CompiledNetlist,
+        totalWindowSec: Double,
+        sampleDt: Double,
+        subSteps: Int,
+        useTrapezoidal: Boolean
+    ) {
+        val hasDisallowed = circuit.components.any {
+            it.type == ComponentType.NPN_BJT ||
+                it.type == ComponentType.INDUCTOR ||
+                it.type == ComponentType.DIODE ||
+                it.type == ComponentType.LED ||
+                it.type == ComponentType.TIMER_555 ||
+                it.type == ComponentType.DFF ||
+                it.type == ComponentType.VOLTAGE_PULSE
+        }
+        if (hasDisallowed) return
+
+        val minAcFreq = circuit.components
+            .filter { it.type == ComponentType.VOLTAGE_AC }
+            .minOfOrNull { max(10.0, it.params["frequency"] ?: 1000.0) }
+            ?: return
+        val tPeriod = 1.0 / minAcFreq
+        if (tPeriod > sampleDt * 1000.0) return
+        val periodSamples = (tPeriod / sampleDt).toInt().coerceIn(32, 900)
+
+        val slowCapIds = circuit.components
+            .filter {
+                it.type == ComponentType.CAPACITOR &&
+                    (it.params["capacitance"] ?: 1e-6) * 2000.0 > totalWindowSec
+            }
+            .map { it.id }
+        if (slowCapIds.isEmpty()) return
+
+        val snapT = simTime
+        val snapNv = nodeVoltages.clone()
+        val snapBc = branchCurrents.clone()
+        val snapCpv = HashMap(capPrevVoltage)
+        val snapCpc = HashMap(capPrevCurrent)
+        val snapOa = HashMap(opAmpInternalState)
+
+        fun restoreSnapshot() {
+            simTime = snapT
+            nodeVoltages = snapNv.clone()
+            branchCurrents = snapBc.clone()
+            capPrevVoltage.clear()
+            capPrevVoltage.putAll(snapCpv)
+            capPrevCurrent.clear()
+            capPrevCurrent.putAll(snapCpc)
+            opAmpInternalState.clear()
+            opAmpInternalState.putAll(snapOa)
+        }
+
+        // Cycle 1: unperturbed integration over one baseband period
+        repeat(periodSamples) {
+            advanceSingleSample(circuit, netlist, sampleDt, subSteps, record = false, useTrapezoidal = useTrapezoidal)
+        }
+        val vEnd1 = slowCapIds.associateWith { capPrevVoltage[it] ?: 0.0 }
+
+        // Cycle 2: +0.5 V perturbation to measure Floquet multiplier alpha = exp(-T_period / RC)
+        restoreSnapshot()
+        for (id in slowCapIds) {
+            capPrevVoltage[id] = (snapCpv[id] ?: 0.0) + 0.5
+            capPrevCurrent[id] = 0.0
+        }
+        repeat(periodSamples) {
+            advanceSingleSample(circuit, netlist, sampleDt, subSteps, record = false, useTrapezoidal = useTrapezoidal)
+        }
+        val vEnd2 = slowCapIds.associateWith { capPrevVoltage[it] ?: 0.0 }
+
+        // Jump directly to fixed-point steady state V_steady = V0 + delta1 / (1 - alpha) and run 1 clean settle period
+        restoreSnapshot()
+        var applied = false
+        for (id in slowCapIds) {
+            val v0 = snapCpv[id] ?: 0.0
+            val e1 = vEnd1[id] ?: v0
+            val e2 = vEnd2[id] ?: v0
+            val delta1 = e1 - v0
+            val alpha = (e2 - e1) / 0.5
+            if (alpha in 0.2..0.99995) {
+                capPrevVoltage[id] = v0 + delta1 / (1.0 - alpha)
+                capPrevCurrent[id] = 0.0
+                applied = true
+            }
+        }
+        if (applied) {
+            repeat(periodSamples) {
+                advanceSingleSample(circuit, netlist, sampleDt, subSteps, record = false, useTrapezoidal = useTrapezoidal)
+            }
         }
     }
 
@@ -362,7 +470,11 @@ class SpiceEngine {
                 it.type == ComponentType.NPN_BJT ||
                 it.type == ComponentType.NMOS
         }
-        val maxIter = if (hasNonlinear) MAX_NR_ITER else 1
+        val maxIter = when {
+            !hasNonlinear -> 1
+            isDcOp -> 220
+            else -> MAX_NR_ITER
+        }
 
         val a = Array(size) { DoubleArray(size) }
         val z = DoubleArray(size)
@@ -411,6 +523,14 @@ class SpiceEngine {
                         val n1 = netlist.nodeOf(comp.id, "p1")
                         val n2 = netlist.nodeOf(comp.id, "p2")
                         val r = max(1e-3, comp.params["resistance"] ?: 1000.0)
+                        stampConductance(n1, n2, 1.0 / r)
+                    }
+
+                    ComponentType.SWITCH_SPST -> {
+                        val n1 = netlist.nodeOf(comp.id, "p1")
+                        val n2 = netlist.nodeOf(comp.id, "p2")
+                        val closed = (comp.params["closed"] ?: 0.0) >= 0.5
+                        val r = if (closed) 0.5 else 1e9
                         stampConductance(n1, n2, 1.0 / r)
                     }
 
@@ -534,29 +654,78 @@ class SpiceEngine {
                         val ne = netlist.nodeOf(comp.id, "emitter")
                         val isBjt = 1e-13
                         val beta = comp.params["beta"] ?: 120.0
+                        val re = (comp.params["re"] ?: 0.0).coerceAtLeast(0.0)
                         val vCrit = VT * ln(VT / (sqrt(2.0) * isBjt))
 
                         val vbeRaw = nodeV(nb) - nodeV(ne)
                         val vbeOld = diodeVdLast["${comp.id}_be"] ?: vbeRaw.coerceIn(-2.0, 0.72)
-                        val vbe = pnjLim(vbeRaw, vbeOld, VT, vCrit).coerceIn(-12.0, 1.2)
+                        val maxVbeExt = if (re > 0.0) 3.5 else 1.2
+                        val vbeLimVt = if (re > 0.0) VT * (1.0 + re * 0.03) else VT
+                        val vbeCritLim = vbeLimVt * ln(VT / (sqrt(2.0) * isBjt)) / VT
+                        val vbe = pnjLim(vbeRaw, vbeOld, vbeLimVt, vbeCritLim).coerceIn(-12.0, maxVbeExt)
                         diodeVdLast["${comp.id}_be"] = vbe
 
-                        val argBe = (vbe / VT).coerceAtMost(32.0)
-                        val expBe = exp(argBe)
-                        val ibe = (isBjt / beta) * (expBe - 1.0) + 1e-11 * vbe
-                        val gpi = ((isBjt / (beta * VT)) * expBe + 1e-11).coerceAtMost(1.0)
-                        val icF = isBjt * (expBe - 1.0)
-                        val gmF = ((isBjt / VT) * expBe).coerceAtMost(5.0)
+                        var vbeInt = if (re > 0.0) vbe.coerceAtMost(0.75) else vbe.coerceAtMost(0.95)
+                        if (re > 0.0 && vbe > 0.1) {
+                            val invBetaPlus1 = 1.0 + 1.0 / beta
+                            for (inner in 0 until 8) {
+                                val arg = (vbeInt / VT).coerceIn(-30.0, 32.0)
+                                val expV = exp(arg)
+                                val ie = isBjt * invBetaPlus1 * (expV - 1.0)
+                                val f = vbeInt + re * ie - vbe
+                                if (abs(f) < 1e-7) break
+                                val df = 1.0 + re * (isBjt * invBetaPlus1 / VT) * expV
+                                val step = (f / df).coerceIn(-0.08, 0.08)
+                                vbeInt = (vbeInt - step).coerceIn(-12.0, 1.05)
+                            }
+                        }
+
+                        val maxArg = 27.5
+                        val vMaxLin = maxArg * VT
+                        val argBe = vbeInt / VT
+                        val ibe0: Double
+                        val gpi0: Double
+                        val icF: Double
+                        val gm0: Double
+                        if (argBe <= maxArg) {
+                            val expBe = exp(argBe)
+                            ibe0 = (isBjt / beta) * (expBe - 1.0) + 1e-11 * vbeInt
+                            gpi0 = (isBjt / (beta * VT)) * expBe + 1e-11
+                            icF = isBjt * (expBe - 1.0)
+                            gm0 = (isBjt / VT) * expBe
+                        } else {
+                            val expMax = exp(maxArg)
+                            gpi0 = (isBjt / (beta * VT)) * expMax + 1e-11
+                            gm0 = (isBjt / VT) * expMax
+                            val iB0 = (isBjt / beta) * (expMax - 1.0) + 1e-11 * vMaxLin
+                            val iC0 = isBjt * (expMax - 1.0)
+                            val dv = vbeInt - vMaxLin
+                            ibe0 = iB0 + gpi0 * dv
+                            icF = iC0 + gm0 * dv
+                        }
+                        val reDenom = 1.0 + re * (gm0 + gpi0)
+                        val ibe = ibe0
+                        val gpi = (gpi0 / reDenom).coerceAtMost(1.0)
+                        val gmF = (gm0 / reDenom).coerceAtMost(5.0)
 
                         // Soft-saturation Base-Collector diode (prevents RF tank blow-up & limits Colpitts swing naturally)
                         val vbcRaw = nodeV(nb) - nodeV(nc)
                         val vbcOld = diodeVdLast["${comp.id}_bc"] ?: vbcRaw.coerceIn(-12.0, 0.4)
                         val vbc = pnjLim(vbcRaw, vbcOld, VT, vCrit).coerceIn(-20.0, 1.2)
                         diodeVdLast["${comp.id}_bc"] = vbc
-                        val argBc = (vbc / VT).coerceAtMost(32.0)
-                        val expBc = exp(argBc)
-                        val ibc = isBjt * (expBc - 1.0) + 1e-11 * vbc
-                        val gbc = ((isBjt / VT) * expBc + 1e-11).coerceAtMost(1.0)
+                        val argBc = vbc / VT
+                        val ibc: Double
+                        val gbc: Double
+                        if (argBc <= maxArg) {
+                            val expBc = exp(argBc)
+                            ibc = isBjt * (expBc - 1.0) + 1e-11 * vbc
+                            gbc = (isBjt / VT) * expBc + 1e-11
+                        } else {
+                            val expMax = exp(maxArg)
+                            gbc = (isBjt / VT) * expMax + 1e-11
+                            val iBc0 = isBjt * (expMax - 1.0) + 1e-11 * vMaxLin
+                            ibc = iBc0 + gbc * (vbc - vMaxLin)
+                        }
 
                         // Base-emitter linearized diode + parasitic Cje (~4 pF)
                         stampConductance(nb, ne, gpi)
@@ -673,9 +842,15 @@ class SpiceEngine {
                         val nTrig = netlist.nodeOf(comp.id, "trig")
                         val nThr = netlist.nodeOf(comp.id, "thr")
                         val nRst = netlist.nodeOf(comp.id, "rst")
+                        val nCtrl = netlist.nodeOf(comp.id, "ctrl")
 
-                        // Internal supply 3x 5k divider (~15k load)
-                        stampConductance(nVcc, nGnd, 1.0 / 15000.0)
+                        // Internal 3x 5k divider: VCC -- 5k -- CTRL -- 5k -- 5k -- GND
+                        if (nCtrl >= 0) {
+                            stampConductance(nVcc, nCtrl, 1.0 / 5000.0)
+                            stampConductance(nCtrl, nGnd, 1.0 / 10000.0)
+                        } else {
+                            stampConductance(nVcc, nGnd, 1.0 / 15000.0)
+                        }
                         stampConductance(nTrig, nGnd, 1e-8)
                         stampConductance(nThr, nGnd, 1e-8)
                         stampConductance(nRst, nGnd, 1e-8)
@@ -685,7 +860,7 @@ class SpiceEngine {
                         val isPowered = (vVcc - vGnd) >= 2.0
                         val qHigh = if (isPowered) (timer555Latch[comp.id] ?: true) else false
 
-                        val vOutTarget = if (!isPowered) vGnd else if (qHigh) max(vGnd, vVcc - 0.85) else (vGnd + 0.12)
+                        val vOutTarget = if (!isPowered) vGnd else if (qHigh) max(vGnd, vVcc - 1.23) else (vGnd + 0.01)
                         val gOut = 1.0 / 18.0
                         if (nOut > 0) {
                             a[nOut - 1][nOut - 1] += gOut
@@ -693,7 +868,7 @@ class SpiceEngine {
                         }
 
                         // Discharge transistor: ON when powered and Q is LOW; High-Z otherwise
-                        val gDis = if (isPowered && !qHigh) 1.0 / 5.0 else 1e-7
+                        val gDis = if (isPowered && !qHigh) 1.0 / 55.0 else 1e-7
                         stampConductance(nDis, nGnd, gDis)
                     }
 
@@ -968,6 +1143,13 @@ class SpiceEngine {
                     val r = max(1e-3, comp.params["resistance"] ?: 1000.0)
                     compCurrents[comp.id] = (getNodeVoltage(n1) - getNodeVoltage(n2)) / r
                 }
+                ComponentType.SWITCH_SPST -> {
+                    val n1 = netlist.nodeOf(comp.id, "p1")
+                    val n2 = netlist.nodeOf(comp.id, "p2")
+                    val closed = (comp.params["closed"] ?: 0.0) >= 0.5
+                    val r = if (closed) 0.5 else 1e9
+                    compCurrents[comp.id] = (getNodeVoltage(n1) - getNodeVoltage(n2)) / r
+                }
                 ComponentType.CAPACITOR -> {
                     val n1 = netlist.nodeOf(comp.id, "p1")
                     val n2 = netlist.nodeOf(comp.id, "p2")
@@ -1043,12 +1225,17 @@ class SpiceEngine {
                     val vThr = snapV(netlist.nodeOf(comp.id, "thr"))
                     val vRst = snapV(netlist.nodeOf(comp.id, "rst"))
 
+                    val nCtrl = netlist.nodeOf(comp.id, "ctrl")
                     val vSpan = vVcc - vGnd
                     if (vSpan < 2.0) {
                         timer555Latch[comp.id] = false
                     } else {
-                        val vLowThr = vGnd + vSpan / 3.0
-                        val vHighThr = vGnd + 2.0 * vSpan / 3.0
+                        val vHighThr = if (nCtrl >= 0) {
+                            snapV(nCtrl).coerceIn(vGnd + 0.6, vVcc - 0.3)
+                        } else {
+                            vGnd + 2.0 * vSpan / 3.0
+                        }
+                        val vLowThr = vGnd + 0.5 * (vHighThr - vGnd)
                         var q = timer555Latch[comp.id] ?: true
 
                         if (vRst < vGnd + 0.7) {

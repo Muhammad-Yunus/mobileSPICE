@@ -490,6 +490,7 @@ class WaveCraftViewModel(application: Application) : AndroidViewModel(applicatio
         ComponentType.SEVEN_SEG_DECODER -> mapOf("vLogicHigh" to 5.0)
         ComponentType.SPDT_RELAY -> mapOf("vPullIn" to 2.0, "rOn" to 30.0, "rCoil" to 100.0)
         ComponentType.TRANSFORMER -> mapOf("ratio" to 1.0, "rWind" to 5.0)
+        ComponentType.SWITCH_SPST -> mapOf("closed" to 0.0)
         else -> emptyMap()
     }
 
@@ -507,6 +508,7 @@ class WaveCraftViewModel(application: Application) : AndroidViewModel(applicatio
         ComponentType.SEVEN_SEG_DISPLAY -> "7SEG$index"
         ComponentType.SPDT_RELAY -> "K$index"
         ComponentType.TRANSFORMER -> "1:1"
+        ComponentType.SWITCH_SPST -> "SW$index"
         else -> "${type.defaultPrefix}$index"
     }
 }

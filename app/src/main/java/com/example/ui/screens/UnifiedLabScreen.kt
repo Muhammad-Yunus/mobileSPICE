@@ -245,6 +245,9 @@ fun UnifiedLabScreen(
                 onTapComponent = onTapComponent,
                 onTapPin = onTapPin,
                 sevenSegMasks = frame?.sevenSegMasks ?: emptyMap(),
+                simulationFrame = frame,
+                isRunning = state.isRunning,
+                isDrcPass = drc.isPass,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)

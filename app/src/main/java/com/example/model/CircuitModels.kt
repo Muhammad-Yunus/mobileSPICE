@@ -24,7 +24,7 @@ enum class ComponentType(
     NPN_BJT("NPN Transistor", "NPN", "Q", listOf("collector", "base", "emitter")),
     NMOS("NMOS FET", "NMOS", "M", listOf("drain", "gate", "source")),
     OPAMP("Op-Amp", "OPA", "U", listOf("nonInv", "inv", "out")),
-    TIMER_555("555 Timer IC", "555", "U", listOf("vcc", "rst", "dis", "thr", "trig", "out", "gnd")),
+    TIMER_555("555 Timer IC", "555", "U", listOf("vcc", "rst", "dis", "thr", "trig", "out", "ctrl", "gnd")),
     GILBERT_CELL("Gilbert Cell", "MX", "U", listOf("rf", "lo", "vcc", "gnd", "out")),
     DFF("D Flip-Flop", "DFF", "U", listOf("d", "clk", "q", "qbar")),
     LOGIC_AND("AND Gate", "AND", "U", listOf("a", "b", "out")),
@@ -37,7 +37,8 @@ enum class ComponentType(
     SEVEN_SEG_DECODER("7-Seg Decoder", "DEC", "U", listOf("a", "b", "c", "d", "sa", "sb", "sc", "sd", "se", "sf", "sg")),
     SEVEN_SEG_DISPLAY("7-Seg Display", "SEG", "DS", listOf("sa", "sb", "sc", "sd", "se", "sf", "sg", "gnd")),
     SPDT_RELAY("SPDT Relay", "RLY", "K", listOf("coilP", "coilN", "com", "nc", "no")),
-    TRANSFORMER("1:1 Transformer", "XFMR", "T", listOf("p1", "p2", "s1", "s2"))
+    TRANSFORMER("1:1 Transformer", "XFMR", "T", listOf("p1", "p2", "s1", "s2")),
+    SWITCH_SPST("SPST Switch", "SW", "S", listOf("p1", "p2"))
 }
 
 enum class CircuitCategory(val title: String, val badge: String) {
@@ -72,6 +73,10 @@ data class CircuitComponent(
             ComponentType.LED -> mapOf(
                 type.pins[0] to (-2 to 0),
                 type.pins[1] to (2 to 0)
+            )
+            ComponentType.SWITCH_SPST -> mapOf(
+                "p1" to (-1 to 0),
+                "p2" to (1 to 0)
             )
             ComponentType.VOLTAGE_DC,
             ComponentType.VOLTAGE_AC,
@@ -108,12 +113,13 @@ data class CircuitComponent(
                 )
             }
             ComponentType.TIMER_555 -> mapOf(
-                "vcc" to (0 to -3),
-                "rst" to (3 to -2),
+                "rst" to (-1 to -3),
+                "vcc" to (1 to -3),
                 "dis" to (-3 to -1),
                 "thr" to (-3 to 0),
                 "trig" to (-3 to 1),
                 "out" to (3 to 0),
+                "ctrl" to (3 to 1),
                 "gnd" to (0 to 3)
             )
             ComponentType.GILBERT_CELL -> mapOf(
@@ -306,5 +312,6 @@ data class SimulationFrame(
     val timePerDivSec: Double,
     val totalSimTimeSec: Double,
     val solverIterationsAvg: Double,
-    val sevenSegMasks: Map<String, Int> = emptyMap()
+    val sevenSegMasks: Map<String, Int> = emptyMap(),
+    val nodeVoltages: Map<Int, Double> = emptyMap()
 )

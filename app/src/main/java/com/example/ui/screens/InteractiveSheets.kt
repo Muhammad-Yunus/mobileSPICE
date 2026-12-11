@@ -563,6 +563,7 @@ fun ComponentPropertySheet(
                         "amplitude", "voltage", "vHigh", "railPos" -> Triple(0.5, 15.0, "V")
                         "dutyCycle" -> Triple(0.1, 0.9, "")
                         "modIndex" -> Triple(0.1, 1.3, "")
+                        "closed" -> Triple(0.0, 1.0, "")
                         else -> Triple(0.0, maxOf(10.0, value * 2.0), "")
                     }
                     val clamped = value.coerceIn(minVal, maxVal)

@@ -762,13 +762,14 @@ object OrthogonalWireRouter {
             }
             ComponentType.TIMER_555 -> {
                 addRect(-4, 4, -4, 4)
-                interior.add(transform(0, -5))
+                interior.add(transform(-2, -5))
+                interior.add(transform(2, -5))
                 interior.add(transform(0, 5))
                 interior.add(transform(-5, -2))
                 interior.add(transform(-5, 0))
                 interior.add(transform(-5, 2))
                 interior.add(transform(5, 0))
-                interior.add(transform(5, -4))
+                interior.add(transform(5, 2))
             }
             ComponentType.GILBERT_CELL,
             ComponentType.DFF -> {
@@ -795,6 +796,9 @@ object OrthogonalWireRouter {
             ComponentType.TRANSFORMER -> {
                 addRect(-3, 3, -3, 3)
             }
+            ComponentType.SWITCH_SPST -> {
+                addRect(-1, 1, -1, 1)
+            }
         }
 
         // Never block the component's own pin coordinates
@@ -814,6 +818,7 @@ object OrthogonalWireRouter {
             ComponentType.INDUCTOR,
             ComponentType.DIODE,
             ComponentType.LED,
+            ComponentType.SWITCH_SPST,
             ComponentType.VOLTAGE_DC,
             ComponentType.VOLTAGE_AC,
             ComponentType.VOLTAGE_PULSE,
@@ -837,9 +842,9 @@ object OrthogonalWireRouter {
             ComponentType.SEVEN_SEG_DECODER -> if (pinName in setOf("a", "b", "c", "d")) (1 to 0) else (-1 to 0)
             ComponentType.SEVEN_SEG_DISPLAY -> if (pinName == "gnd") (-1 to 0) else (1 to 0)
             ComponentType.TIMER_555 -> when (pinName) {
-                "vcc" -> 0 to 1
+                "vcc", "rst" -> 0 to 1
                 "gnd" -> 0 to -1
-                "rst", "out" -> -1 to 0
+                "out", "ctrl" -> -1 to 0
                 else -> 1 to 0
             }
             ComponentType.GILBERT_CELL -> when (pinName) {

@@ -16,11 +16,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +38,7 @@ import androidx.core.graphics.withSave
 import com.caverock.androidsvg.SVG
 import com.example.engine.PinRef
 import com.example.model.CircuitDefinition
+import com.example.model.SimulationFrame
 import com.example.ui.theme.MatteBackground
 import com.example.ui.theme.MatteBorder
 import com.example.ui.theme.MatteBorderSubtle
@@ -57,6 +60,9 @@ fun SchematicCanvas(
     onTapComponent: (String) -> Unit,
     onTapPin: (String, String) -> Unit,
     sevenSegMasks: Map<String, Int> = emptyMap(),
+    simulationFrame: SimulationFrame? = null,
+    isRunning: Boolean = true,
+    isDrcPass: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val doc = remember(
@@ -89,6 +95,21 @@ fun SchematicCanvas(
 
     var zoomScale by remember(circuit.id) { mutableFloatStateOf(1f) }
     var panOffset by remember(circuit.id) { mutableStateOf(Offset.Zero) }
+    var flowPhase by remember(circuit.id) { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(circuit.id, isRunning, isDrcPass) {
+        if (!isRunning || !isDrcPass) return@LaunchedEffect
+        var lastNs = 0L
+        while (true) {
+            withFrameNanos { frameNs ->
+                if (lastNs != 0L) {
+                    val dtSec = ((frameNs - lastNs).coerceIn(0L, 100_000_000L)) / 1_000_000_000f
+                    flowPhase = (flowPhase + dtSec * 0.95f) % 1f
+                }
+                lastNs = frameNs
+            }
+        }
+    }
 
     Box(
         modifier = modifier
@@ -228,6 +249,20 @@ fun SchematicCanvas(
                 translate(screenLeft, screenTop)
                 scale(scale, scale)
                 svg.renderToCanvas(this)
+            }
+
+            if (!isPlacingComponent) {
+                drawSignalFlowAndProbeWaves(
+                    circuit = circuit,
+                    routed = doc.routed,
+                    frame = simulationFrame,
+                    isRunning = isRunning,
+                    isDrcPass = isDrcPass,
+                    flowPhase = flowPhase,
+                    originX = originX,
+                    originY = originY,
+                    cell = cell
+                )
             }
         }
 

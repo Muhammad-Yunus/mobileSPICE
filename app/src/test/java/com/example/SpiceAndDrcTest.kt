@@ -12,7 +12,9 @@ import com.example.model.GridPoint
 import com.example.model.ProbeChannel
 import com.example.model.ProbeMode
 import com.example.model.WireSegment
+import com.example.ui.components.ProbeSignalShape
 import com.example.ui.components.SvgSchematicGenerator
+import com.example.ui.components.classifyProbeSignalShape
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -101,30 +103,72 @@ class SpiceAndDrcTest {
             when (circuit.id) {
                 "led_flasher_555" -> {
                     val out = frame.metrics[1]!!
-                    assertTrue("555 LED Flasher default frequency should be ~2 Hz, got ${out.frequencyHz}", out.frequencyHz in 1.5..2.5)
+                    val cap = frame.metrics[2]!!
+                    assertEquals(2, circuit.probes.size)
+                    assertTrue("Basic LED Flasher frequency should be ~330-470 Hz, got ${out.frequencyHz}", out.frequencyHz in 300.0..480.0)
+                    assertTrue("Basic LED Flasher out max should be ~3.7-3.8V, got ${out.maxV}", out.maxV in 3.5..3.9)
+                    assertTrue("Basic LED Flasher out min should drop near 0V, got ${out.minV}", out.minV in -0.05..0.15)
+                    assertTrue("Timing cap 5µF should ramp ~1.67..3.33V, got [${cap.minV}, ${cap.maxV}]", cap.minV in 1.5..1.8 && cap.maxV in 3.2..3.5)
+                    assertEquals(ProbeSignalShape.SQUARE, classifyProbeSignalShape(circuit, circuit.probes[0], frame.channelSamples[1]))
+                    assertEquals(ProbeSignalShape.SINE, classifyProbeSignalShape(circuit, circuit.probes[1], frame.channelSamples[2]))
                 }
                 "am_mod_demod" -> {
-                    val carrierVpp = frame.metrics[1]!!.peakToPeakV
-                    val demodMax = frame.metrics[2]!!.maxV
-                    assertTrue("AM carrier should modulate > 2Vpp, got $carrierVpp", carrierVpp > 2.0)
-                    assertTrue("Demodulator envelope should exceed 0.6V, got $demodMax", demodMax > 0.6)
+                    val bb = frame.metrics[1]!!
+                    val amMod = frame.metrics[3]!!
+                    val demod = frame.metrics[2]!!
+                    assertEquals(3, circuit.probes.size)
+                    assertTrue("Baseband 7kHz should swing ±1V, got [${bb.minV}, ${bb.maxV}]", bb.maxV > 0.9 && bb.minV < -0.9)
+                    assertTrue("Baseband frequency should be ~7kHz, got ${bb.frequencyHz}", bb.frequencyHz in 6000.0..8000.0)
+                    assertTrue("AM modulated carrier should swing ~1.6-2.0Vpp, got ${amMod.peakToPeakV}", amMod.peakToPeakV in 1.4..2.1)
+                    assertTrue("Demodulator output should recover 7kHz ~1.5-2.3Vpp, got ${demod.peakToPeakV}", demod.peakToPeakV in 1.2..2.4)
+                    assertTrue("Demodulator output should stay AC-coupled near 0V, got [${demod.minV}, ${demod.maxV}]", kotlin.math.abs(demod.maxV + demod.minV) < 0.20)
+                    for (p in circuit.probes) {
+                        assertEquals(ProbeSignalShape.SINE, classifyProbeSignalShape(circuit, p, frame.channelSamples[p.channelIndex]))
+                    }
                 }
                 "am_gilbert_cell" -> {
-                    val vpp = frame.metrics[1]!!.peakToPeakV
-                    assertTrue("Gilbert Cell AM output should swing > 2Vpp, got $vpp", vpp > 2.0)
+                    val mod10k = frame.metrics[1]!!
+                    val amOut = frame.metrics[2]!!
+                    val lo200k = frame.metrics[4]!!
+                    val s2 = frame.channelSamples[2]!!
+                    fun halfSwing(range: IntRange): Double {
+                        val mn = range.minOf { s2[it] }
+                        val mx = range.maxOf { s2[it] }
+                        return 0.5 * (mx - mn)
+                    }
+                    val troughSwing = halfSwing(85..115)
+                    val midSwing = halfSwing(185..215)
+                    val crestSwing = halfSwing(335..365)
+
+                    assertTrue("Modulation 10kHz should be ±300mV @ 10kHz, got max=${mod10k.maxV}, f=${mod10k.frequencyHz}", mod10k.maxV in 0.27..0.33 && mod10k.frequencyHz in 8500.0..11500.0)
+                    assertTrue("Carrier 200kHz should be ±300mV @ 200kHz, got max=${lo200k.maxV}, f=${lo200k.frequencyHz}", lo200k.maxV in 0.27..0.33 && lo200k.frequencyHz in 180e3..220e3)
+                    assertTrue("Gilbert Cell AM trough swing should sit ~±0.20V, got $troughSwing", troughSwing in 0.12..0.32)
+                    assertTrue("Gilbert Cell AM mid swing should sit ~±0.70V, got $midSwing", midSwing in 0.50..0.90)
+                    assertTrue("Gilbert Cell AM crest swing should reach ~±1.20V, got $crestSwing", crestSwing in 1.00..1.38)
+                    assertTrue("AM envelope must expand monotonically: trough=$troughSwing, mid=$midSwing, crest=$crestSwing", crestSwing > midSwing * 1.35 && midSwing > troughSwing * 1.8)
+                    assertTrue("AM output should stay centered near 0V, got min=${amOut.minV}, max=${amOut.maxV}", kotlin.math.abs(amOut.maxV + amOut.minV) < 0.30)
+                    for (p in circuit.probes) {
+                        assertEquals(ProbeSignalShape.SINE, classifyProbeSignalShape(circuit, p, frame.channelSamples[p.channelIndex]))
+                    }
                     val zeroSupply = circuit.copy(
                         components = circuit.components.map {
                             if (it.id == "v_cc") it.copy(params = mapOf("voltage" to 0.0)) else it
                         }
                     )
                     val zeroFrame = engine.solveCleanWindow(zeroSupply, zeroSupply.defaultTimePerDivSec)!!
-                    assertTrue("Unpowered Gilbert Cell must output 0V", zeroFrame.metrics[1]!!.peakToPeakV < 0.01)
+                    assertTrue("Unpowered Gilbert Cell must output 0V", zeroFrame.metrics[2]!!.peakToPeakV < 0.01)
                 }
                 "opamp_integrator" -> {
-                    val triVpp = frame.metrics[1]!!.peakToPeakV
-                    val vinFreq = frame.metrics[2]!!.frequencyHz
-                    assertTrue("Op-Amp integrator should produce triangle ramp > 2.5Vpp, got $triVpp", triVpp > 2.5)
-                    assertTrue("Op-Amp integrator default freq should be ~2 Hz, got $vinFreq", vinFreq in 1.5..2.5)
+                    val out = frame.metrics[1]!!
+                    val vin = frame.metrics[4]!!
+                    assertEquals(2, circuit.probes.size)
+                    assertTrue("Opamp integrator output should ramp ~0.9-1.1Vpp, got ${out.peakToPeakV} [${out.minV}, ${out.maxV}]", out.peakToPeakV in 0.85..1.15)
+                    assertTrue("Opamp integrator output min should reach ~-0.96V, got ${out.minV}", out.minV in -1.10..-0.80)
+                    assertTrue("Opamp integrator output max should sit near 0V (~+0.04V), got ${out.maxV}", out.maxV in -0.10..0.15)
+                    assertTrue("Opamp integrator frequency should be ~500 Hz, got ${out.frequencyHz}", out.frequencyHz in 450.0..550.0)
+                    assertTrue("Opamp integrator Vin should swing ±1V @ 500 Hz, got [${vin.minV}, ${vin.maxV}] f=${vin.frequencyHz}", vin.maxV > 0.9 && vin.minV < -0.9 && vin.frequencyHz in 450.0..550.0)
+                    assertEquals(ProbeSignalShape.SQUARE, classifyProbeSignalShape(circuit, circuit.probes[1], frame.channelSamples[4]))
+                    assertEquals(ProbeSignalShape.SINE, classifyProbeSignalShape(circuit, circuit.probes[0], frame.channelSamples[1]))
                 }
                 "zero_crossing_detector" -> {
                     val vin = frame.metrics[1]!!
@@ -229,6 +273,10 @@ class SpiceAndDrcTest {
                     assertTrue("ASK output must mute near 0V during space interval, nearZero=$askNearZero", askNearZero > 140)
                     assertTrue("BPSK output should reach ~±4.8V @ ~2kHz, got max=${bpsk.maxV}, min=${bpsk.minV}, rms=${bpsk.rmsV}", bpsk.maxV in 4.4..5.05 && bpsk.minV in -5.05..-4.4 && bpsk.rmsV > 3.1)
                     assertTrue("FSK output should swing ~±4.8V continuously, got Vpp=${fsk.peakToPeakV}, rms=${fsk.rmsV}", fsk.peakToPeakV > 8.8 && fsk.rmsV > 3.1)
+                    assertEquals(ProbeSignalShape.SQUARE, classifyProbeSignalShape(circuit, circuit.probes.first { it.channelIndex == 4 }, frame.channelSamples[4]))
+                    assertEquals(ProbeSignalShape.SINE, classifyProbeSignalShape(circuit, circuit.probes.first { it.channelIndex == 1 }, frame.channelSamples[1]))
+                    assertEquals(ProbeSignalShape.SINE, classifyProbeSignalShape(circuit, circuit.probes.first { it.channelIndex == 2 }, frame.channelSamples[2]))
+                    assertEquals(ProbeSignalShape.SINE, classifyProbeSignalShape(circuit, circuit.probes.first { it.channelIndex == 3 }, frame.channelSamples[3]))
                 }
                 "gilbert_multiplier_bjt" -> {
                     val mod10k = frame.metrics[1]!!
@@ -237,6 +285,9 @@ class SpiceAndDrcTest {
                     assertTrue("Modulation 10kHz input should be ±300mV @ ~10kHz, got max=${mod10k.maxV}, f=${mod10k.frequencyHz}", mod10k.maxV in 0.27..0.33 && mod10k.frequencyHz in 8500.0..11500.0)
                     assertTrue("Carrier 200kHz input should be ±300mV @ ~200kHz, got max=${lo200k.maxV}, f=${lo200k.frequencyHz}", lo200k.maxV in 0.27..0.33 && lo200k.frequencyHz in 180e3..220e3)
                     assertTrue("Gilbert differential DSB-SC output must swing > 1.2Vpp, got Vpp=${diffOut.peakToPeakV} (min=${diffOut.minV}, max=${diffOut.maxV})", diffOut.peakToPeakV > 1.2)
+                    for (p in circuit.probes) {
+                        assertEquals(ProbeSignalShape.SINE, classifyProbeSignalShape(circuit, p, frame.channelSamples[p.channelIndex]))
+                    }
                 }
                 "precision_rectifier_hf" -> {
                     val vin = frame.metrics[1]!!
@@ -252,6 +303,8 @@ class SpiceAndDrcTest {
                     assertTrue("ZCD pulse should reach ~5V at zero crossings, got max=${pulse.maxV}", pulse.maxV > 4.5)
                     assertTrue("ZCD pulse should drop to 0V outside window, got min=${pulse.minV}", pulse.minV < 0.2)
                     assertTrue("ZCD pulse duty should be narrow (<25%), got ${pulse.dutyCyclePercent}%", pulse.dutyCyclePercent < 25.0)
+                    assertEquals(ProbeSignalShape.SINE, classifyProbeSignalShape(circuit, circuit.probes.first { it.channelIndex == 1 }, frame.channelSamples[1]))
+                    assertEquals(ProbeSignalShape.SQUARE, classifyProbeSignalShape(circuit, circuit.probes.first { it.channelIndex == 2 }, frame.channelSamples[2]))
                 }
             }
 

@@ -105,10 +105,14 @@ object SvgSchematicGenerator {
         fun sy(gy: Int): Float = (gy - bounds.minGY) * CELL
 
         val useIecStyle = circuit.id in setOf(
+            "led_flasher_555",
+            "am_mod_demod",
+            "opamp_integrator",
             "zero_crossing_detector",
             "zero_crossing_window_500hz",
             "precision_rectifier_hf",
             "digital_modulation_techniques",
+            "am_gilbert_cell",
             "gilbert_multiplier_bjt",
             "rlc_sine_response",
             "rlc_square_response",
@@ -413,7 +417,11 @@ object SvgSchematicGenerator {
                     sb.append("    <circle cx=\"${f(nCx)}\" cy=\"0\" r=\"${f(capR)}\" fill=\"$violetHex\" fill-opacity=\"0.85\"/>\n")
                     sb.append("    <line x1=\"${f(pCx - capR * 0.45f)}\" y1=\"0\" x2=\"${f(pCx + capR * 0.45f)}\" y2=\"0\" stroke=\"$bgDarkHex\" stroke-width=\"${f(symW * 1.1f)}\"/>\n")
                     sb.append("    <line x1=\"${f(pCx)}\" y1=\"${f(-capR * 0.45f)}\" x2=\"${f(pCx)}\" y2=\"${f(capR * 0.45f)}\" stroke=\"$bgDarkHex\" stroke-width=\"${f(symW * 1.1f)}\"/>\n")
-                    sb.append("    <line x1=\"${f(nCx)}\" y1=\"${f(-capR * 0.45f)}\" x2=\"${f(nCx)}\" y2=\"${f(capR * 0.45f)}\" stroke=\"$bgDarkHex\" stroke-width=\"${f(symW * 1.1f)}\"/>\n")
+                    if (rot % 180 == 0) {
+                        sb.append("    <line x1=\"${f(nCx - capR * 0.45f)}\" y1=\"0\" x2=\"${f(nCx + capR * 0.45f)}\" y2=\"0\" stroke=\"$bgDarkHex\" stroke-width=\"${f(symW * 1.1f)}\"/>\n")
+                    } else {
+                        sb.append("    <line x1=\"${f(nCx)}\" y1=\"${f(-capR * 0.45f)}\" x2=\"${f(nCx)}\" y2=\"${f(capR * 0.45f)}\" stroke=\"$bgDarkHex\" stroke-width=\"${f(symW * 1.1f)}\"/>\n")
+                    }
                     sb.append("    <line x1=\"${f(-CELL * 0.16f)}\" y1=\"${f(-CELL * 0.55f)}\" x2=\"${f(-CELL * 0.16f)}\" y2=\"${f(CELL * 0.55f)}\" stroke=\"$strokeHex\" stroke-width=\"${f(symW * 1.2f)}\"/>\n")
                     sb.append("    <line x1=\"${f(CELL * 0.16f)}\" y1=\"${f(-CELL * 0.55f)}\" x2=\"${f(CELL * 0.16f)}\" y2=\"${f(CELL * 0.55f)}\" stroke=\"$strokeHex\" stroke-width=\"${f(symW * 1.2f)}\"/>\n")
                 } else {
@@ -530,7 +538,8 @@ object SvgSchematicGenerator {
                     ComponentType.SEVEN_SEG_DECODER,
                     ComponentType.SEVEN_SEG_DISPLAY,
                     ComponentType.SPDT_RELAY,
-                    ComponentType.TRANSFORMER -> {}
+                    ComponentType.TRANSFORMER,
+                    ComponentType.SWITCH_SPST -> {}
                 }
                 if (comp.label.isNotBlank()) {
                     if (rot % 180 != 0) {
@@ -584,7 +593,7 @@ object SvgSchematicGenerator {
                     sb.append("    <line x1=\"${f(CELL * 0.45f)}\" y1=\"${f(-CELL * 0.55f)}\" x2=\"${f(CELL * 0.95f)}\" y2=\"${f(-CELL * 1.0f)}\" stroke-width=\"${f(symW * 0.85f)}\"/>\n")
                 }
                 sb.append("  </g>\n")
-                if ((!useIecStyle || comp.type == ComponentType.LED) && comp.label.isNotBlank()) {
+                if (!useIecStyle && comp.label.isNotBlank()) {
                     if (rot % 180 == 0) {
                         sb.append("  <text x=\"${f(cx)}\" y=\"${f(cy - CELL * 0.9f)}\" fill=\"$labelHex\" font-family=\"monospace\" font-size=\"${f(labelFont)}\" text-anchor=\"middle\">${esc(comp.label)}</text>\n")
                     } else {
@@ -607,7 +616,14 @@ object SvgSchematicGenerator {
                 sb.append("    <line x1=\"${f(-CELL * 1.05f)}\" y1=\"${f(minusY)}\" x2=\"${f(-CELL * 0.7f)}\" y2=\"${f(minusY)}\" stroke-width=\"${f(symW * 0.8f)}\"/>\n")
                 sb.append("  </g>\n")
                 if ((comp.params["gain"] ?: 0.0) >= 50000.0) {
-                    sb.append("  <text x=\"${f(cx - CELL * 0.1f)}\" y=\"${f(cy + 3f)}\" fill=\"$secondaryTextHex\" font-family=\"monospace\" font-size=\"${f(pinFont)}\" text-anchor=\"middle\">100 kV/V</text>\n")
+                    val normRot = ((rot % 360) + 360) % 360
+                    val gx = if (normRot == 270 || normRot == 90) cx else cx - CELL * 0.1f
+                    val gy = when (normRot) {
+                        270 -> cy + CELL * 0.45f
+                        90 -> cy - CELL * 0.25f
+                        else -> cy + 3f
+                    }
+                    sb.append("  <text x=\"${f(gx)}\" y=\"${f(gy)}\" fill=\"$secondaryTextHex\" font-family=\"monospace\" font-size=\"${f(pinFont)}\" text-anchor=\"middle\">100 kV/V</text>\n")
                 } else if (comp.label.isNotBlank()) {
                     sb.append("  <text x=\"${f(cx)}\" y=\"${f(cy - CELL * 1.6f)}\" fill=\"$labelHex\" font-family=\"monospace\" font-size=\"${f(labelFont)}\" text-anchor=\"middle\">${esc(comp.label)}</text>\n")
                 }
@@ -620,23 +636,24 @@ object SvgSchematicGenerator {
                 val top = cy - h / 2f
                 sb.append("  <rect x=\"${f(left)}\" y=\"${f(top)}\" width=\"${f(w)}\" height=\"${f(h)}\" rx=\"4\" fill=\"$bgMidHex\" stroke=\"$strokeHex\" stroke-width=\"${f(symW)}\"/>\n")
                 sb.append("  <g stroke=\"$strokeHex\" stroke-width=\"${f(symW)}\" stroke-linecap=\"round\">\n")
-                sb.append("    <line x1=\"${f(cx)}\" y1=\"${f(cy - CELL * 3f)}\" x2=\"${f(cx)}\" y2=\"${f(top)}\"/>\n")
+                sb.append("    <line x1=\"${f(cx - CELL)}\" y1=\"${f(cy - CELL * 3f)}\" x2=\"${f(cx - CELL)}\" y2=\"${f(top)}\"/>\n")
+                sb.append("    <line x1=\"${f(cx + CELL)}\" y1=\"${f(cy - CELL * 3f)}\" x2=\"${f(cx + CELL)}\" y2=\"${f(top)}\"/>\n")
                 sb.append("    <line x1=\"${f(cx)}\" y1=\"${f(top + h)}\" x2=\"${f(cx)}\" y2=\"${f(cy + CELL * 3f)}\"/>\n")
                 sb.append("    <line x1=\"${f(cx - CELL * 3f)}\" y1=\"${f(cy - CELL)}\" x2=\"${f(left)}\" y2=\"${f(cy - CELL)}\"/>\n")
                 sb.append("    <line x1=\"${f(cx - CELL * 3f)}\" y1=\"${f(cy)}\" x2=\"${f(left)}\" y2=\"${f(cy)}\"/>\n")
-                sb.append("    <line x1=\"${f(cx - CELL * 3f)}\" y1=\"${f(cy + CELL)}\" x2=\"${f(left - 3f)}\" y2=\"${f(cy + CELL)}\"/>\n")
+                sb.append("    <line x1=\"${f(cx - CELL * 3f)}\" y1=\"${f(cy + CELL)}\" x2=\"${f(left)}\" y2=\"${f(cy + CELL)}\"/>\n")
                 sb.append("    <line x1=\"${f(left + w)}\" y1=\"${f(cy)}\" x2=\"${f(cx + CELL * 3f)}\" y2=\"${f(cy)}\"/>\n")
-                sb.append("    <line x1=\"${f(left + w)}\" y1=\"${f(cy - CELL * 2f)}\" x2=\"${f(cx + CELL * 3f)}\" y2=\"${f(cy - CELL * 2f)}\"/>\n")
+                sb.append("    <line x1=\"${f(left + w)}\" y1=\"${f(cy + CELL)}\" x2=\"${f(cx + CELL * 3f)}\" y2=\"${f(cy + CELL)}\"/>\n")
                 sb.append("  </g>\n")
-                sb.append("  <circle cx=\"${f(left - 2.6f)}\" cy=\"${f(cy + CELL)}\" r=\"2.6\" fill=\"$bgMidHex\" stroke=\"$strokeHex\" stroke-width=\"${f(symW * 0.85f)}\"/>\n")
                 sb.append("  <text x=\"${f(cx)}\" y=\"${f(cy + 4f)}\" fill=\"$primaryTextHex\" font-family=\"sans-serif\" font-size=\"${f(icFont)}\" font-weight=\"bold\" text-anchor=\"middle\">555</text>\n")
-                sb.append("  <text x=\"${f(cx)}\" y=\"${f(top + 9f)}\" fill=\"$secondaryTextHex\" font-family=\"monospace\" font-size=\"${f(pinFont)}\" text-anchor=\"middle\">vcc</text>\n")
+                sb.append("  <text x=\"${f(cx - CELL)}\" y=\"${f(top + 9f)}\" fill=\"$secondaryTextHex\" font-family=\"monospace\" font-size=\"${f(pinFont)}\" text-anchor=\"middle\">res</text>\n")
+                sb.append("  <text x=\"${f(cx + CELL)}\" y=\"${f(top + 9f)}\" fill=\"$secondaryTextHex\" font-family=\"monospace\" font-size=\"${f(pinFont)}\" text-anchor=\"middle\">vcc</text>\n")
                 sb.append("  <text x=\"${f(cx)}\" y=\"${f(top + h - 4f)}\" fill=\"$secondaryTextHex\" font-family=\"monospace\" font-size=\"${f(pinFont)}\" text-anchor=\"middle\">gnd</text>\n")
                 sb.append("  <text x=\"${f(left + 4f)}\" y=\"${f(cy - CELL + 3f)}\" fill=\"$secondaryTextHex\" font-family=\"monospace\" font-size=\"${f(pinFont)}\" text-anchor=\"start\">dis</text>\n")
                 sb.append("  <text x=\"${f(left + 4f)}\" y=\"${f(cy + 3f)}\" fill=\"$secondaryTextHex\" font-family=\"monospace\" font-size=\"${f(pinFont)}\" text-anchor=\"start\">thr</text>\n")
                 sb.append("  <text x=\"${f(left + 4f)}\" y=\"${f(cy + CELL + 3f)}\" fill=\"$secondaryTextHex\" font-family=\"monospace\" font-size=\"${f(pinFont)}\" text-anchor=\"start\">trig</text>\n")
-                sb.append("  <text x=\"${f(left + w - 4f)}\" y=\"${f(cy - CELL * 1.8f)}\" fill=\"$secondaryTextHex\" font-family=\"monospace\" font-size=\"${f(pinFont)}\" text-anchor=\"end\">rst</text>\n")
                 sb.append("  <text x=\"${f(left + w - 4f)}\" y=\"${f(cy + 3f)}\" fill=\"$secondaryTextHex\" font-family=\"monospace\" font-size=\"${f(pinFont)}\" text-anchor=\"end\">out</text>\n")
+                sb.append("  <text x=\"${f(left + w - 4f)}\" y=\"${f(cy + CELL + 3f)}\" fill=\"$secondaryTextHex\" font-family=\"monospace\" font-size=\"${f(pinFont)}\" text-anchor=\"end\">ctrl</text>\n")
             }
 
             ComponentType.GILBERT_CELL -> {
@@ -706,7 +723,12 @@ object SvgSchematicGenerator {
                 sb.append("    <line x1=\"${f(CELL)}\" y1=\"${f(CELL * 0.02f)}\" x2=\"${f(CELL)}\" y2=\"${f(CELL * 2f)}\"/>\n")
                 sb.append("  </g>\n")
                 if (comp.label.isNotBlank()) {
-                    sb.append("  <text x=\"${f(cx - CELL * 1.55f)}\" y=\"${f(cy - CELL * 0.85f)}\" fill=\"$labelHex\" font-family=\"monospace\" font-size=\"${f(labelFont)}\" text-anchor=\"middle\">${esc(comp.label)}</text>\n")
+                    val normRot = ((rot % 360) + 360) % 360
+                    when (normRot) {
+                        270 -> sb.append("  <text x=\"${f(cx)}\" y=\"${f(cy - CELL * 1.65f)}\" fill=\"$labelHex\" font-family=\"monospace\" font-size=\"${f(labelFont)}\" text-anchor=\"middle\">${esc(comp.label)}</text>\n")
+                        90 -> sb.append("  <text x=\"${f(cx)}\" y=\"${f(cy + CELL * 2.15f)}\" fill=\"$labelHex\" font-family=\"monospace\" font-size=\"${f(labelFont)}\" text-anchor=\"middle\">${esc(comp.label)}</text>\n")
+                        else -> sb.append("  <text x=\"${f(cx - CELL * 1.55f)}\" y=\"${f(cy - CELL * 0.85f)}\" fill=\"$labelHex\" font-family=\"monospace\" font-size=\"${f(labelFont)}\" text-anchor=\"middle\">${esc(comp.label)}</text>\n")
+                    }
                 }
             }
 
@@ -901,6 +923,23 @@ object SvgSchematicGenerator {
                 if (comp.label.isNotBlank()) {
                     sb.append("  <text x=\"${f(cx)}\" y=\"${f(cy - CELL * 1.45f)}\" fill=\"$labelHex\" font-family=\"monospace\" font-size=\"${f(labelFont)}\" text-anchor=\"middle\">${esc(comp.label)}</text>\n")
                 }
+            }
+
+            ComponentType.SWITCH_SPST -> {
+                val closed = (comp.params["closed"] ?: 0.0) >= 0.5
+                val pinR = 2.4f
+                val gapHalf = CELL * 0.48f
+                sb.append("  <g transform=\"translate(${f(cx)},${f(cy)}) rotate($rot)\" stroke=\"$strokeHex\" stroke-width=\"${f(symW)}\" stroke-linecap=\"round\">\n")
+                sb.append("    <line x1=\"${f(-CELL)}\" y1=\"0\" x2=\"${f(-gapHalf - pinR)}\" y2=\"0\"/>\n")
+                sb.append("    <line x1=\"${f(gapHalf + pinR)}\" y1=\"0\" x2=\"${f(CELL)}\" y2=\"0\"/>\n")
+                if (closed) {
+                    sb.append("    <line x1=\"${f(-gapHalf)}\" y1=\"0\" x2=\"${f(gapHalf)}\" y2=\"0\"/>\n")
+                } else {
+                    sb.append("    <line x1=\"${f(-gapHalf)}\" y1=\"0\" x2=\"${f(gapHalf * 0.85f)}\" y2=\"${f(CELL * 0.45f)}\"/>\n")
+                }
+                sb.append("    <circle cx=\"${f(-gapHalf)}\" cy=\"0\" r=\"${f(pinR)}\" fill=\"$bgMidHex\" stroke=\"$strokeHex\"/>\n")
+                sb.append("    <circle cx=\"${f(gapHalf)}\" cy=\"0\" r=\"${f(pinR)}\" fill=\"$bgMidHex\" stroke=\"$strokeHex\"/>\n")
+                sb.append("  </g>\n")
             }
         }
     }

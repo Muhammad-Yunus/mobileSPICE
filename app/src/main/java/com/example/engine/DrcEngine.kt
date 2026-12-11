@@ -32,6 +32,7 @@ object DrcEngine {
 
         // 2. Floating / Open-Circuit Pins check (ERROR — open terminals break KCL/circuit continuity)
         val optionalPins = mapOf(
+            ComponentType.TIMER_555 to setOf("ctrl"),
             ComponentType.DFF to setOf("qbar"),
             ComponentType.SPDT_RELAY to setOf("nc", "no")
         )
@@ -250,9 +251,11 @@ object DrcEngine {
                     val nThr = netlist.nodeOf(comp.id, "thr")
                     val nTrig = netlist.nodeOf(comp.id, "trig")
                     val nRst = netlist.nodeOf(comp.id, "rst")
+                    val nCtrl = netlist.nodeOf(comp.id, "ctrl")
                     link(nGnd, nOut)
                     link(nGnd, nDis)
                     link(nGnd, nVcc)
+                    if (nCtrl >= 0) link(nGnd, nCtrl)
                     link(nThr, nTrig)
                     link(nVcc, nRst)
                 }
