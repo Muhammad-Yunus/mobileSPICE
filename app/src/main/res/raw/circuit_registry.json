@@ -355,40 +355,38 @@
       "id": "precision_halfwave",
       "name": "Precision Rectifier",
       "subtitle": "Analog & Op-Amp",
-      "schematicSubtitle": "Half-Wave Superdiode",
+      "schematicSubtitle": "Precision Halfwave Rectifier",
       "category": "ANALOG_OPAMP",
-      "heroMetricTitle": "Zero-Drop Output",
-      "heroSubLabel": "Feedback Compensated",
+      "heroMetricTitle": "Input Freq",
+      "heroSubLabel": "1 kHz · ±500 mV Half-Wave",
       "badgeTop": "CH1",
       "badgeBottom": "RECT",
-      "defaultTimePerDivSec": 0.5,
+      "defaultTimePerDivSec": 0.002,
       "isDigitalTimeline": false,
       "components": [
-        { "id": "v_in", "type": "VOLTAGE_AC", "label": "2Hz", "gridX": 1, "gridY": 6, "rotation": 0, "params": { "amplitude": 2.0, "frequency": 2.0 } },
-        { "id": "r1", "type": "RESISTOR", "label": "1kΩ", "gridX": 5, "gridY": 5, "rotation": 0, "params": { "resistance": 1000.0 } },
-        { "id": "u1", "type": "OPAMP", "label": "OPA1", "gridX": 9, "gridY": 6, "rotation": 0, "params": { "railPos": 6.0, "railNeg": -6.0 } },
-        { "id": "d1", "type": "DIODE", "label": "1N4148", "gridX": 13, "gridY": 6, "rotation": 0, "params": {} },
-        { "id": "r_load", "type": "RESISTOR", "label": "4.7kΩ", "gridX": 16, "gridY": 9, "rotation": 90, "params": { "resistance": 4700.0 } },
-        { "id": "gnd1", "type": "GROUND", "label": "GND", "gridX": 9, "gridY": 12, "rotation": 0, "params": {} }
+        { "id": "v_in", "type": "VOLTAGE_AC", "label": "1 kHz", "gridX": 2, "gridY": 11, "rotation": 0, "params": { "amplitude": 0.5, "frequency": 1000.0 } },
+        { "id": "gnd1", "type": "GROUND", "label": "GND", "gridX": 2, "gridY": 15, "rotation": 0, "params": {} },
+        { "id": "u1", "type": "OPAMP", "label": "OPA1", "gridX": 8, "gridY": 7, "rotation": 0, "params": { "flipInputs": 1.0, "railPos": 5.0, "railNeg": -5.0, "gain": 100000.0 } },
+        { "id": "d1", "type": "DIODE", "label": "1N4148", "gridX": 13, "gridY": 7, "rotation": 0, "params": {} },
+        { "id": "r_load", "type": "RESISTOR", "label": "1 kΩ", "gridX": 18, "gridY": 11, "rotation": 90, "params": { "resistance": 1000.0 } },
+        { "id": "gnd2", "type": "GROUND", "label": "GND", "gridX": 18, "gridY": 15, "rotation": 0, "params": {} }
       ],
       "wires": [
-        { "id": "w1", "fromCompId": "v_in", "fromPin": "pos", "toCompId": "r1", "toPin": "p1", "waypoints": [{"x":3,"y":4}, {"x":3,"y":5}] },
-        { "id": "w2", "fromCompId": "r1", "fromPin": "p2", "toCompId": "u1", "toPin": "nonInv" },
+        { "id": "w1", "fromCompId": "v_in", "fromPin": "neg", "toCompId": "gnd1", "toPin": "gnd" },
+        { "id": "w2", "fromCompId": "v_in", "fromPin": "pos", "toCompId": "u1", "toPin": "nonInv", "waypoints": [{"x":2,"y":8}] },
         { "id": "w3", "fromCompId": "u1", "fromPin": "out", "toCompId": "d1", "toPin": "anode" },
-        { "id": "w4", "fromCompId": "d1", "fromPin": "cathode", "toCompId": "u1", "toPin": "inv", "waypoints": [{"x":15,"y":9}, {"x":7,"y":9}] },
-        { "id": "w5", "fromCompId": "d1", "fromPin": "cathode", "toCompId": "r_load", "toPin": "p1", "waypoints": [{"x":16,"y":6}] },
-        { "id": "w6", "fromCompId": "v_in", "fromPin": "neg", "toCompId": "gnd1", "toPin": "gnd", "waypoints": [{"x":1,"y":11}, {"x":9,"y":11}] },
-        { "id": "w7", "fromCompId": "r_load", "fromPin": "p2", "toCompId": "gnd1", "toPin": "gnd", "waypoints": [{"x":9,"y":11}] }
+        { "id": "w4", "fromCompId": "d1", "fromPin": "cathode", "toCompId": "u1", "toPin": "inv", "waypoints": [{"x":16,"y":7}, {"x":16,"y":3}, {"x":5,"y":3}, {"x":5,"y":6}] },
+        { "id": "w5", "fromCompId": "d1", "fromPin": "cathode", "toCompId": "r_load", "toPin": "p1", "waypoints": [{"x":18,"y":7}] },
+        { "id": "w6", "fromCompId": "r_load", "fromPin": "p2", "toCompId": "gnd2", "toPin": "gnd" }
       ],
       "probes": [
-        { "channelIndex": 1, "name": "CH1: Vout (Rect)", "targetCompId": "d1", "targetPin": "cathode" },
-        { "channelIndex": 2, "name": "CH2: Vin (AC)", "targetCompId": "v_in", "targetPin": "pos" },
-        { "channelIndex": 3, "name": "CH3: OpAmp Out", "targetCompId": "u1", "targetPin": "out" }
+        { "channelIndex": 1, "name": "CH1: Vin (1 kHz)", "targetCompId": "v_in", "targetPin": "pos" },
+        { "channelIndex": 2, "name": "CH2: Vout (Rect)", "targetCompId": "d1", "targetPin": "cathode" }
       ],
       "sliders": [
-        { "id": "s_amp", "compId": "v_in", "paramKey": "amplitude", "label": "AC Amplitude", "unit": "V", "min": 0.3, "max": 4.5 },
-        { "id": "s_f", "compId": "v_in", "paramKey": "frequency", "label": "AC Freq", "unit": "Hz", "min": 0.5, "max": 20.0 },
-        { "id": "s_rl", "compId": "r_load", "paramKey": "resistance", "label": "Load R_L", "unit": "Ω", "min": 1000.0, "max": 20000.0 }
+        { "id": "s_amp", "compId": "v_in", "paramKey": "amplitude", "label": "AC Amplitude", "unit": "V", "min": 0.1, "max": 4.0 },
+        { "id": "s_f", "compId": "v_in", "paramKey": "frequency", "label": "AC Freq", "unit": "Hz", "min": 200.0, "max": 4000.0 },
+        { "id": "s_rl", "compId": "r_load", "paramKey": "resistance", "label": "Load R_L", "unit": "Ω", "min": 200.0, "max": 10000.0 }
       ]
     },
     {

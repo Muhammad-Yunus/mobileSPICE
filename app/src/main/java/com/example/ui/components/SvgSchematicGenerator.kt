@@ -108,6 +108,7 @@ object SvgSchematicGenerator {
             "led_flasher_555",
             "am_mod_demod",
             "opamp_integrator",
+            "precision_halfwave",
             "zero_crossing_detector",
             "zero_crossing_window_500hz",
             "precision_rectifier_hf",

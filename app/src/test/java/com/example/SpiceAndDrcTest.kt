@@ -181,8 +181,15 @@ class SpiceAndDrcTest {
                     assertTrue("Diode window +ref should be ~0.27-0.35V, got ${refAnode.maxV}", refAnode.maxV in 0.25..0.38)
                 }
                 "precision_halfwave" -> {
-                    val vin = frame.metrics[2]!!
-                    assertTrue("Precision Rectifier default freq should be ~2 Hz, got ${vin.frequencyHz}", vin.frequencyHz in 1.5..2.5)
+                    val vin = frame.metrics[1]!!
+                    val vout = frame.metrics[2]!!
+                    assertEquals(2, circuit.probes.size)
+                    assertTrue("Precision Rectifier Vin should swing ±500mV @ 1kHz, got [${vin.minV}, ${vin.maxV}] f=${vin.frequencyHz}", vin.maxV in 0.45..0.55 && vin.minV in -0.55..-0.45 && vin.frequencyHz in 900.0..1100.0)
+                    assertTrue("Precision Rectifier Vout min should clamp near 0V, got ${vout.minV}", vout.minV in -0.03..0.03)
+                    assertTrue("Precision Rectifier Vout max should track +500mV, got ${vout.maxV}", vout.maxV in 0.45..0.55)
+                    for (p in circuit.probes) {
+                        assertEquals(ProbeSignalShape.SINE, classifyProbeSignalShape(circuit, p, frame.channelSamples[p.channelIndex]))
+                    }
                 }
                 "rlc_sine_response" -> {
                     val iRes = frame.metrics[1]!!
