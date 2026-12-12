@@ -10,6 +10,7 @@ import com.example.engine.WireBridge
 import com.example.model.CircuitComponent
 import com.example.model.CircuitDefinition
 import com.example.model.ComponentType
+import com.example.model.ProbeMode
 import com.example.ui.theme.CoralStart
 import com.example.ui.theme.MatteBackground
 import com.example.ui.theme.ProbeCoralRed
@@ -121,15 +122,41 @@ object SvgSchematicGenerator {
             "rlc_triangle_response",
             "pcm_encoding_decoding",
             "ook_modulator",
-            "colpitts_oscillator"
+            "colpitts_oscillator",
+            "rgb_led_control",
+            "window_comparator",
+            "sallen_key_lowpass",
+            "summing_amplifier",
+            "instrumentation_amplifier",
+            "psk_mod_demod",
+            "bjt_amplifier",
+            "voltage_doubler",
+            "boost_converter",
+            "pwm_generator"
         )
 
-        // Map non-GND netId -> probe color when a probe monitors that net
+        // Map non-GND netId -> probe color (VOLTAGE probes color voltage wires; CURRENT probes tint components & flow)
         val netColorHex = HashMap<Int, String>()
         for (probe in circuit.probes) {
-            val netId = routed.netlist.nodeOf(probe.targetCompId, probe.targetPin)
-            if (netId > 0 && !netColorHex.containsKey(netId)) {
-                netColorHex[netId] = probe.color.toHex()
+            if (probe.mode == ProbeMode.VOLTAGE) {
+                val netId = routed.netlist.nodeOf(probe.targetCompId, probe.targetPin)
+                if (netId > 0 && !netColorHex.containsKey(netId)) {
+                    netColorHex[netId] = probe.color.toHex()
+                }
+            }
+        }
+        if (circuit.id == "rlc_sine_response" || circuit.id == "rlc_square_response") {
+            val violetNetHex = ProbeMutedViolet.toHex()
+            val srcIds = if (circuit.id == "rlc_sine_response") {
+                listOf("v_ac", "v_ac_c", "v_ac_l")
+            } else {
+                listOf("v_sq", "v_sq_l", "v_sq_c")
+            }
+            for (srcId in srcIds) {
+                val netId = routed.netlist.nodeOf(srcId, "pos")
+                if (netId > 0) {
+                    netColorHex[netId] = violetNetHex
+                }
             }
         }
 
@@ -259,6 +286,9 @@ object SvgSchematicGenerator {
             val isSelected = comp.id == selectedComponentId
             val strokeHex = if (isSelected) selectedHex else symbolHexDefault
             val probeAccent = circuit.probes.find { it.targetCompId == comp.id }?.color?.toHex()
+            val currentProbeHex = circuit.probes.find {
+                it.targetCompId == comp.id && it.mode == ProbeMode.CURRENT
+            }?.color?.toHex()
 
             if (isSelected) {
                 sb.append(
@@ -276,6 +306,7 @@ object SvgSchematicGenerator {
                 strokeHex = strokeHex,
                 useIecStyle = useIecStyle,
                 probeAccentHex = probeAccent,
+                currentProbeHex = if (isSelected) null else currentProbeHex,
                 sevenSegMask = sevenSegMasks[comp.id],
                 symW = symW,
                 bgMidHex = bgMidHex,
@@ -309,10 +340,23 @@ object SvgSchematicGenerator {
             }
         }
         for (probe in circuit.probes) {
+            if (probe.mode == ProbeMode.CURRENT) continue
             val (px, py) = pinLookup[PinRef(probe.targetCompId, probe.targetPin)] ?: continue
             val pHex = probe.color.toHex()
             sb.append("  <circle cx=\"${f(px)}\" cy=\"${f(py)}\" r=\"${f(CELL * 0.22f)}\" fill=\"$bgDarkHex\"/>\n")
             sb.append("  <circle cx=\"${f(px)}\" cy=\"${f(py)}\" r=\"${f(CELL * 0.16f)}\" fill=\"$pHex\"/>\n")
+        }
+        if (circuit.id == "rlc_sine_response" || circuit.id == "rlc_square_response") {
+            val extraSrcs = if (circuit.id == "rlc_sine_response") {
+                listOf("v_ac_c", "v_ac_l")
+            } else {
+                listOf("v_sq_l", "v_sq_c")
+            }
+            for (srcId in extraSrcs) {
+                val (px, py) = pinLookup[PinRef(srcId, "pos")] ?: continue
+                sb.append("  <circle cx=\"${f(px)}\" cy=\"${f(py)}\" r=\"${f(CELL * 0.22f)}\" fill=\"$bgDarkHex\"/>\n")
+                sb.append("  <circle cx=\"${f(px)}\" cy=\"${f(py)}\" r=\"${f(CELL * 0.16f)}\" fill=\"$violetHex\"/>\n")
+            }
         }
 
         // 6. RLC branch callouts matching reference screenshots
@@ -352,6 +396,7 @@ object SvgSchematicGenerator {
         strokeHex: String,
         useIecStyle: Boolean,
         probeAccentHex: String?,
+        currentProbeHex: String?,
         sevenSegMask: Int?,
         symW: Float,
         bgMidHex: String,
@@ -380,13 +425,14 @@ object SvgSchematicGenerator {
             }
 
             ComponentType.RESISTOR -> {
-                sb.append("  <g transform=\"translate(${f(cx)},${f(cy)}) rotate($rot)\" stroke=\"$strokeHex\" stroke-width=\"${f(symW)}\" stroke-linecap=\"round\" stroke-linejoin=\"round\" fill=\"none\">\n")
+                val rStroke = currentProbeHex ?: strokeHex
+                sb.append("  <g transform=\"translate(${f(cx)},${f(cy)}) rotate($rot)\" stroke=\"$rStroke\" stroke-width=\"${f(symW)}\" stroke-linecap=\"round\" stroke-linejoin=\"round\" fill=\"none\">\n")
                 if (useIecStyle) {
                     val boxW = CELL * 1.85f
                     val boxH = CELL * 0.72f
                     sb.append("    <line x1=\"${f(-CELL * 2f)}\" y1=\"0\" x2=\"${f(-boxW / 2f)}\" y2=\"0\"/>\n")
                     sb.append("    <line x1=\"${f(boxW / 2f)}\" y1=\"0\" x2=\"${f(CELL * 2f)}\" y2=\"0\"/>\n")
-                    sb.append("    <rect x=\"${f(-boxW / 2f)}\" y=\"${f(-boxH / 2f)}\" width=\"${f(boxW)}\" height=\"${f(boxH)}\" fill=\"$bgMidHex\" stroke=\"$strokeHex\"/>\n")
+                    sb.append("    <rect x=\"${f(-boxW / 2f)}\" y=\"${f(-boxH / 2f)}\" width=\"${f(boxW)}\" height=\"${f(boxH)}\" fill=\"$bgMidHex\" stroke=\"$rStroke\"/>\n")
                 } else {
                     sb.append(
                         "    <path d=\"M ${f(-CELL * 2f)} 0 L ${f(-CELL * 0.9f)} 0 " +
@@ -406,14 +452,15 @@ object SvgSchematicGenerator {
             }
 
             ComponentType.CAPACITOR -> {
+                val cStroke = currentProbeHex ?: strokeHex
                 val polarized = (comp.params["polarized"] ?: 0.0) >= 0.5
                 sb.append("  <g transform=\"translate(${f(cx)},${f(cy)}) rotate($rot)\" stroke-linecap=\"round\">\n")
                 if (polarized) {
                     val pCx = -CELL * 0.72f
                     val nCx = CELL * 0.72f
                     val capR = CELL * 0.42f
-                    sb.append("    <line x1=\"${f(-CELL * 2f)}\" y1=\"0\" x2=\"${f(-CELL * 1.14f)}\" y2=\"0\" stroke=\"$strokeHex\" stroke-width=\"${f(symW)}\"/>\n")
-                    sb.append("    <line x1=\"${f(CELL * 1.14f)}\" y1=\"0\" x2=\"${f(CELL * 2f)}\" y2=\"0\" stroke=\"$strokeHex\" stroke-width=\"${f(symW)}\"/>\n")
+                    sb.append("    <line x1=\"${f(-CELL * 2f)}\" y1=\"0\" x2=\"${f(-CELL * 1.14f)}\" y2=\"0\" stroke=\"$cStroke\" stroke-width=\"${f(symW)}\"/>\n")
+                    sb.append("    <line x1=\"${f(CELL * 1.14f)}\" y1=\"0\" x2=\"${f(CELL * 2f)}\" y2=\"0\" stroke=\"$cStroke\" stroke-width=\"${f(symW)}\"/>\n")
                     sb.append("    <circle cx=\"${f(pCx)}\" cy=\"0\" r=\"${f(capR)}\" fill=\"$coralHex\" fill-opacity=\"0.85\"/>\n")
                     sb.append("    <circle cx=\"${f(nCx)}\" cy=\"0\" r=\"${f(capR)}\" fill=\"$violetHex\" fill-opacity=\"0.85\"/>\n")
                     sb.append("    <line x1=\"${f(pCx - capR * 0.45f)}\" y1=\"0\" x2=\"${f(pCx + capR * 0.45f)}\" y2=\"0\" stroke=\"$bgDarkHex\" stroke-width=\"${f(symW * 1.1f)}\"/>\n")
@@ -423,13 +470,13 @@ object SvgSchematicGenerator {
                     } else {
                         sb.append("    <line x1=\"${f(nCx)}\" y1=\"${f(-capR * 0.45f)}\" x2=\"${f(nCx)}\" y2=\"${f(capR * 0.45f)}\" stroke=\"$bgDarkHex\" stroke-width=\"${f(symW * 1.1f)}\"/>\n")
                     }
-                    sb.append("    <line x1=\"${f(-CELL * 0.16f)}\" y1=\"${f(-CELL * 0.55f)}\" x2=\"${f(-CELL * 0.16f)}\" y2=\"${f(CELL * 0.55f)}\" stroke=\"$strokeHex\" stroke-width=\"${f(symW * 1.2f)}\"/>\n")
-                    sb.append("    <line x1=\"${f(CELL * 0.16f)}\" y1=\"${f(-CELL * 0.55f)}\" x2=\"${f(CELL * 0.16f)}\" y2=\"${f(CELL * 0.55f)}\" stroke=\"$strokeHex\" stroke-width=\"${f(symW * 1.2f)}\"/>\n")
+                    sb.append("    <line x1=\"${f(-CELL * 0.16f)}\" y1=\"${f(-CELL * 0.55f)}\" x2=\"${f(-CELL * 0.16f)}\" y2=\"${f(CELL * 0.55f)}\" stroke=\"$cStroke\" stroke-width=\"${f(symW * 1.2f)}\"/>\n")
+                    sb.append("    <line x1=\"${f(CELL * 0.16f)}\" y1=\"${f(-CELL * 0.55f)}\" x2=\"${f(CELL * 0.16f)}\" y2=\"${f(CELL * 0.55f)}\" stroke=\"$cStroke\" stroke-width=\"${f(symW * 1.2f)}\"/>\n")
                 } else {
-                    sb.append("    <line x1=\"${f(-CELL * 2f)}\" y1=\"0\" x2=\"${f(-CELL * 0.25f)}\" y2=\"0\" stroke=\"$strokeHex\" stroke-width=\"${f(symW)}\"/>\n")
-                    sb.append("    <line x1=\"${f(CELL * 0.25f)}\" y1=\"0\" x2=\"${f(CELL * 2f)}\" y2=\"0\" stroke=\"$strokeHex\" stroke-width=\"${f(symW)}\"/>\n")
-                    sb.append("    <line x1=\"${f(-CELL * 0.25f)}\" y1=\"${f(-CELL * 0.65f)}\" x2=\"${f(-CELL * 0.25f)}\" y2=\"${f(CELL * 0.65f)}\" stroke=\"$strokeHex\" stroke-width=\"${f(symW * 1.2f)}\"/>\n")
-                    sb.append("    <line x1=\"${f(CELL * 0.25f)}\" y1=\"${f(-CELL * 0.65f)}\" x2=\"${f(CELL * 0.25f)}\" y2=\"${f(CELL * 0.65f)}\" stroke=\"$strokeHex\" stroke-width=\"${f(symW * 1.2f)}\"/>\n")
+                    sb.append("    <line x1=\"${f(-CELL * 2f)}\" y1=\"0\" x2=\"${f(-CELL * 0.25f)}\" y2=\"0\" stroke=\"$cStroke\" stroke-width=\"${f(symW)}\"/>\n")
+                    sb.append("    <line x1=\"${f(CELL * 0.25f)}\" y1=\"0\" x2=\"${f(CELL * 2f)}\" y2=\"0\" stroke=\"$cStroke\" stroke-width=\"${f(symW)}\"/>\n")
+                    sb.append("    <line x1=\"${f(-CELL * 0.25f)}\" y1=\"${f(-CELL * 0.65f)}\" x2=\"${f(-CELL * 0.25f)}\" y2=\"${f(CELL * 0.65f)}\" stroke=\"$cStroke\" stroke-width=\"${f(symW * 1.2f)}\"/>\n")
+                    sb.append("    <line x1=\"${f(CELL * 0.25f)}\" y1=\"${f(-CELL * 0.65f)}\" x2=\"${f(CELL * 0.25f)}\" y2=\"${f(CELL * 0.65f)}\" stroke=\"$cStroke\" stroke-width=\"${f(symW * 1.2f)}\"/>\n")
                 }
                 sb.append("  </g>\n")
                 if (comp.label.isNotBlank()) {
@@ -442,10 +489,11 @@ object SvgSchematicGenerator {
             }
 
             ComponentType.INDUCTOR -> {
+                val lStroke = currentProbeHex ?: strokeHex
                 val coilW = CELL * 0.5f
                 val rx = coilW * 0.5f
                 val ry = coilW * 0.6f
-                sb.append("  <g transform=\"translate(${f(cx)},${f(cy)}) rotate($rot)\" stroke=\"$strokeHex\" stroke-width=\"${f(symW)}\" stroke-linecap=\"round\" fill=\"none\">\n")
+                sb.append("  <g transform=\"translate(${f(cx)},${f(cy)}) rotate($rot)\" stroke=\"$lStroke\" stroke-width=\"${f(symW)}\" stroke-linecap=\"round\" fill=\"none\">\n")
                 sb.append("    <line x1=\"${f(-CELL * 2f)}\" y1=\"0\" x2=\"${f(-CELL)}\" y2=\"0\"/>\n")
                 sb.append("    <line x1=\"${f(CELL)}\" y1=\"0\" x2=\"${f(CELL * 2f)}\" y2=\"0\"/>\n")
                 val d = StringBuilder("M ${f(-CELL)} 0")
@@ -524,6 +572,7 @@ object SvgSchematicGenerator {
                     ComponentType.VOLTMETER,
                     ComponentType.DIODE,
                     ComponentType.LED,
+                    ComponentType.RGB_LED,
                     ComponentType.OPAMP,
                     ComponentType.TIMER_555,
                     ComponentType.GILBERT_CELL,
@@ -601,6 +650,22 @@ object SvgSchematicGenerator {
                         sb.append("  <text x=\"${f(cx + CELL * 0.8f)}\" y=\"${f(cy + 3f)}\" fill=\"$labelHex\" font-family=\"monospace\" font-size=\"${f(labelFont)}\" text-anchor=\"start\">${esc(comp.label)}</text>\n")
                     }
                 }
+            }
+
+            ComponentType.RGB_LED -> {
+                val redHex = "#E57373"
+                val greenPinHex = "#79C267"
+                val violetHex = "#9B7EF5"
+                sb.append("  <g transform=\"translate(${f(cx)},${f(cy)}) rotate($rot)\" stroke=\"$strokeHex\" stroke-width=\"${f(symW)}\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n")
+                sb.append("    <line x1=\"${f(-CELL * 2f)}\" y1=\"0\" x2=\"${f(-CELL * 0.45f)}\" y2=\"0\"/>\n")
+                sb.append("    <line x1=\"${f(-CELL * 0.45f)}\" y1=\"${f(-CELL * 0.65f)}\" x2=\"${f(-CELL * 0.45f)}\" y2=\"${f(CELL * 0.65f)}\"/>\n")
+                sb.append("    <polygon points=\"${f(CELL * 0.4f)},${f(-CELL * 0.65f)} ${f(CELL * 0.4f)},${f(CELL * 0.65f)} ${f(-CELL * 0.45f)},0\" fill=\"$bgMidHex\" stroke=\"$strokeHex\"/>\n")
+                sb.append("    <line x1=\"${f(-CELL * 0.1f)}\" y1=\"${f(CELL * 0.65f)}\" x2=\"${f(-CELL * 0.55f)}\" y2=\"${f(CELL * 1.15f)}\" stroke-width=\"${f(symW * 0.85f)}\"/>\n")
+                sb.append("    <line x1=\"${f(CELL * 0.25f)}\" y1=\"${f(CELL * 0.65f)}\" x2=\"${f(-CELL * 0.2f)}\" y2=\"${f(CELL * 1.15f)}\" stroke-width=\"${f(symW * 0.85f)}\"/>\n")
+                sb.append("    <polyline points=\"${f(CELL * 0.4f)},${f(-CELL * 0.35f)} ${f(CELL * 1.0f)},${f(-CELL * 0.35f)} ${f(CELL * 1.0f)},${f(-CELL)} ${f(CELL * 2f)},${f(-CELL)}\" fill=\"none\" stroke=\"$redHex\"/>\n")
+                sb.append("    <line x1=\"${f(CELL * 0.4f)}\" y1=\"0\" x2=\"${f(CELL * 2f)}\" y2=\"0\" stroke=\"$greenPinHex\"/>\n")
+                sb.append("    <polyline points=\"${f(CELL * 0.4f)},${f(CELL * 0.35f)} ${f(CELL * 1.0f)},${f(CELL * 0.35f)} ${f(CELL * 1.0f)},${f(CELL)} ${f(CELL * 2f)},${f(CELL)}\" fill=\"none\" stroke=\"$violetHex\"/>\n")
+                sb.append("  </g>\n")
             }
 
             ComponentType.OPAMP -> {

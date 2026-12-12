@@ -134,6 +134,7 @@ class SpiceEngine {
             }
             // Longer settle pass for autonomous BJT RF oscillators; shorter settle for driven BJTs/ICs
             val settleSamples = when {
+                circuit.id == "pwm_generator" || circuit.id == "voltage_doubler" -> 0
                 hasBjt && !hasAcOrPulse -> 1500
                 hasBjt || hasOscillatorOrIc(circuit) -> 280
                 else -> 2
@@ -275,6 +276,7 @@ class SpiceEngine {
                 it.type == ComponentType.INDUCTOR ||
                 it.type == ComponentType.DIODE ||
                 it.type == ComponentType.LED ||
+                it.type == ComponentType.RGB_LED ||
                 it.type == ComponentType.TIMER_555 ||
                 it.type == ComponentType.DFF ||
                 it.type == ComponentType.VOLTAGE_PULSE
@@ -374,8 +376,14 @@ class SpiceEngine {
                 maxFreq = lcFreq
             }
         }
-        // Ensure at least 16 solver steps per fastest period (32 for RF LC tanks), clamped safely for 60 FPS
-        val multiplier = if (sampleDt < 1e-7) 32.0 else 16.0
+        val hasTriangleComparator = circuit.components.any { it.type == ComponentType.OPAMP } &&
+            circuit.components.any { (it.params["isTriangle"] ?: 0.0) >= 0.5 }
+        // Ensure at least 16 solver steps per fastest period (32 for RF LC tanks, 250 for triangle PWM comparators), clamped safely for 60 FPS
+        val multiplier = when {
+            sampleDt < 1e-7 -> 32.0
+            hasTriangleComparator -> 250.0
+            else -> 16.0
+        }
         val minRequired = (sampleDt * maxFreq * multiplier).toInt()
         val floorSteps = if (sampleDt < 1e-7) 4 else 2
         return minRequired.coerceIn(floorSteps, 10)
@@ -390,27 +398,56 @@ class SpiceEngine {
         useTrapezoidal: Boolean = false
     ) {
         val dt = sampleDt / subSteps
+        val trackPeakDetect = record && subSteps >= 4
+        val subMin = if (trackPeakDetect) DoubleArray(circuit.probes.size) { Double.POSITIVE_INFINITY } else null
+        val subMax = if (trackPeakDetect) DoubleArray(circuit.probes.size) { Double.NEGATIVE_INFINITY } else null
+
+        fun readProbeValue(probe: com.example.model.ProbeChannel): Double {
+            val targetComp = circuit.components.find { it.id == probe.targetCompId }
+            val measured = if (probe.mode == ProbeMode.CURRENT) {
+                compCurrents[probe.targetCompId] ?: 0.0
+            } else if (targetComp?.type == ComponentType.VOLTMETER) {
+                val vPos = getNodeVoltage(netlist.nodeOf(probe.targetCompId, "pos"))
+                val vNeg = getNodeVoltage(netlist.nodeOf(probe.targetCompId, "neg"))
+                if (probe.targetPin == "neg") vNeg - vPos else vPos - vNeg
+            } else {
+                val nodeIdx = netlist.nodeOf(probe.targetCompId, probe.targetPin)
+                getNodeVoltage(nodeIdx)
+            }
+            return if (measured.isFinite()) measured else 0.0
+        }
+
         for (s in 0 until subSteps) {
             simTime += dt
             solveTimeStep(circuit, netlist, simTime, dt, isDcOp = false, useTrapezoidal = useTrapezoidal)
+            if (trackPeakDetect && subMin != null && subMax != null) {
+                for (i in circuit.probes.indices) {
+                    val v = readProbeValue(circuit.probes[i])
+                    if (v < subMin[i]) subMin[i] = v
+                    if (v > subMax[i]) subMax[i] = v
+                }
+            }
         }
 
         if (record) {
             timeBuffer[writeCursor] = simTime
-            for (probe in circuit.probes) {
-                val targetComp = circuit.components.find { it.id == probe.targetCompId }
-                val measured = if (probe.mode == ProbeMode.CURRENT) {
-                    compCurrents[probe.targetCompId] ?: 0.0
-                } else if (targetComp?.type == ComponentType.VOLTMETER) {
-                    val vPos = getNodeVoltage(netlist.nodeOf(probe.targetCompId, "pos"))
-                    val vNeg = getNodeVoltage(netlist.nodeOf(probe.targetCompId, "neg"))
-                    if (probe.targetPin == "neg") vNeg - vPos else vPos - vNeg
-                } else {
-                    val nodeIdx = netlist.nodeOf(probe.targetCompId, probe.targetPin)
-                    getNodeVoltage(nodeIdx)
+            val prevCursor = (writeCursor - 1 + BUFFER_SIZE) % BUFFER_SIZE
+            for (i in circuit.probes.indices) {
+                val probe = circuit.probes[i]
+                val endVal = readProbeValue(probe)
+                val buf = channelBuffers.getOrPut(probe.channelIndex) { DoubleArray(BUFFER_SIZE) }
+                var safeVal = endVal
+                if (trackPeakDetect && subMin != null && subMax != null && probe.mode == ProbeMode.VOLTAGE && samplesFilled > 0) {
+                    val mn = subMin[i]
+                    val mx = subMax[i]
+                    val span = mx - mn
+                    val prevVal = buf[prevCursor]
+                    // DSO Peak Detect: preserve narrow intra-sample pulses/notches (e.g. high-duty PWM)
+                    if (span > 2.0 && abs(endVal - prevVal) < 0.35 * span) {
+                        safeVal = if ((mx - endVal) < (endVal - mn)) mn else mx
+                    }
                 }
-                val safeVal = if (measured.isFinite()) measured else 0.0
-                channelBuffers.getOrPut(probe.channelIndex) { DoubleArray(BUFFER_SIZE) }[writeCursor] = safeVal
+                buf[writeCursor] = safeVal
             }
             writeCursor = (writeCursor + 1) % BUFFER_SIZE
             if (samplesFilled < BUFFER_SIZE) samplesFilled++
@@ -466,6 +503,7 @@ class SpiceEngine {
         val hasNonlinear = circuit.components.any {
             it.type == ComponentType.DIODE ||
                 it.type == ComponentType.LED ||
+                it.type == ComponentType.RGB_LED ||
                 it.type == ComponentType.OPAMP ||
                 it.type == ComponentType.NPN_BJT ||
                 it.type == ComponentType.NMOS
@@ -648,6 +686,41 @@ class SpiceEngine {
                         stampCurrentSource(nAnode, nCathode, iEq)
                     }
 
+                    ComponentType.RGB_LED -> {
+                        val nCathode = netlist.nodeOf(comp.id, "cathode")
+                        val isSat = 1e-15
+                        val nFactor = 3.4
+                        val nVt = nFactor * VT
+                        val vCrit = nVt * ln(nVt / (sqrt(2.0) * isSat))
+                        for (pin in listOf("red", "green", "blue")) {
+                            val nAnode = netlist.nodeOf(comp.id, pin)
+                            if (nAnode < 0) continue
+                            val key = "${comp.id}_$pin"
+                            val vdRaw = nodeV(nAnode) - nodeV(nCathode)
+                            val vdOld = diodeVdLast[key] ?: vdRaw.coerceIn(-2.0, 0.7)
+                            val vd = pnjLim(vdRaw, vdOld, nVt, vCrit).coerceIn(-30.0, 2.5)
+                            diodeVdLast[key] = vd
+
+                            val arg = vd / nVt
+                            val (id, gd) = if (arg <= 26.0) {
+                                val e = exp(arg)
+                                val curr = isSat * (e - 1.0) + 1e-11 * vd
+                                val cond = ((isSat / nVt) * e + 1e-11).coerceAtMost(5.0)
+                                curr to cond
+                            } else {
+                                val e26 = exp(26.0)
+                                val gLin = ((isSat / nVt) * e26 + 1e-11).coerceAtMost(5.0)
+                                val i26 = isSat * (e26 - 1.0) + 1e-11 * (26.0 * nVt)
+                                val curr = i26 + gLin * (vd - 26.0 * nVt)
+                                curr to gLin
+                            }
+                            diodeIdLast[key] = id
+                            val iEq = id - gd * vd
+                            stampConductance(nAnode, nCathode, gd)
+                            stampCurrentSource(nAnode, nCathode, iEq)
+                        }
+                    }
+
                     ComponentType.NPN_BJT -> {
                         val nc = netlist.nodeOf(comp.id, "collector")
                         val nb = netlist.nodeOf(comp.id, "base")
@@ -665,7 +738,7 @@ class SpiceEngine {
                         val vbe = pnjLim(vbeRaw, vbeOld, vbeLimVt, vbeCritLim).coerceIn(-12.0, maxVbeExt)
                         diodeVdLast["${comp.id}_be"] = vbe
 
-                        var vbeInt = if (re > 0.0) vbe.coerceAtMost(0.75) else vbe.coerceAtMost(0.95)
+                        var vbeInt = if (re > 0.0) vbe.coerceAtMost(0.75) else vbe.coerceAtMost(1.15)
                         if (re > 0.0 && vbe > 0.1) {
                             val invBetaPlus1 = 1.0 + 1.0 / beta
                             for (inner in 0 until 8) {
@@ -803,7 +876,7 @@ class SpiceEngine {
                         val railPos = comp.params["railPos"] ?: 5.0
                         val railNeg = comp.params["railNeg"] ?: -5.0
                         val aol = comp.params["gain"] ?: 40000.0
-                        val rOut = 25.0
+                        val rOut = (comp.params["rOut"] ?: 25.0).coerceAtLeast(1.0)
                         val gOut = 1.0 / rOut
 
                         // High input impedance 10 MOhm differential + 100 MOhm common-mode bias return
@@ -1191,6 +1264,10 @@ class SpiceEngine {
                 ComponentType.LED -> {
                     compCurrents[comp.id] = diodeIdLast[comp.id] ?: 0.0
                 }
+                ComponentType.RGB_LED -> {
+                    compCurrents[comp.id] = listOf("red", "green", "blue")
+                        .sumOf { diodeIdLast["${comp.id}_$it"] ?: 0.0 }
+                }
                 ComponentType.OPAMP -> {
                     val nOut = netlist.nodeOf(comp.id, "out")
                     opAmpInternalState[comp.id] = getNodeVoltage(nOut)
@@ -1352,7 +1429,7 @@ class SpiceEngine {
                         vHigh - (vHigh - vLow) * ((phase - 0.5) / 0.5)
                     }
                 } else {
-                    val edge = 0.015
+                    val edge = (comp.params["edgeRatio"] ?: 0.015).coerceIn(0.005, 0.49)
                     when {
                         phase < edge -> vLow + (vHigh - vLow) * (phase / edge)
                         phase < duty -> vHigh

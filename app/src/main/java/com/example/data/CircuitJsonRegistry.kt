@@ -134,6 +134,7 @@ object CircuitJsonRegistry {
             badgeBottom = obj.optString("badgeBottom", "ACTIVE"),
             defaultTimePerDivSec = obj.optDouble("defaultTimePerDivSec", 0.005),
             isDigitalTimeline = obj.optBoolean("isDigitalTimeline", false),
+            isStackedLanes = obj.optBoolean("isStackedLanes", false),
             components = components,
             wires = wires,
             probes = probes,
@@ -154,6 +155,7 @@ object CircuitJsonRegistry {
         obj.put("badgeBottom", circuit.badgeBottom)
         obj.put("defaultTimePerDivSec", circuit.defaultTimePerDivSec)
         obj.put("isDigitalTimeline", circuit.isDigitalTimeline)
+        obj.put("isStackedLanes", circuit.isStackedLanes)
 
         val comps = JSONArray()
         for (c in circuit.components) {

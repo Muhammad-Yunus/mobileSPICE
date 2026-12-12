@@ -32,7 +32,7 @@ class SpiceAndDrcTest {
 
         val root = SimpleJson.parse(file.readText()) as Map<*, *>
         val rawCircuits = root["circuits"] as List<*>
-        assertEquals("Expected 18 built-in circuits", 18, rawCircuits.size)
+        assertEquals("Expected 28 built-in circuits", 28, rawCircuits.size)
 
         for (raw in rawCircuits) {
             val cMap = raw as Map<*, *>
@@ -159,16 +159,16 @@ class SpiceAndDrcTest {
                     assertTrue("Unpowered Gilbert Cell must output 0V", zeroFrame.metrics[2]!!.peakToPeakV < 0.01)
                 }
                 "opamp_integrator" -> {
-                    val out = frame.metrics[1]!!
-                    val vin = frame.metrics[4]!!
+                    val vin = frame.metrics[1]!!
+                    val out = frame.metrics[2]!!
                     assertEquals(2, circuit.probes.size)
                     assertTrue("Opamp integrator output should ramp ~0.9-1.1Vpp, got ${out.peakToPeakV} [${out.minV}, ${out.maxV}]", out.peakToPeakV in 0.85..1.15)
                     assertTrue("Opamp integrator output min should reach ~-0.96V, got ${out.minV}", out.minV in -1.10..-0.80)
                     assertTrue("Opamp integrator output max should sit near 0V (~+0.04V), got ${out.maxV}", out.maxV in -0.10..0.15)
                     assertTrue("Opamp integrator frequency should be ~500 Hz, got ${out.frequencyHz}", out.frequencyHz in 450.0..550.0)
                     assertTrue("Opamp integrator Vin should swing ±1V @ 500 Hz, got [${vin.minV}, ${vin.maxV}] f=${vin.frequencyHz}", vin.maxV > 0.9 && vin.minV < -0.9 && vin.frequencyHz in 450.0..550.0)
-                    assertEquals(ProbeSignalShape.SQUARE, classifyProbeSignalShape(circuit, circuit.probes[1], frame.channelSamples[4]))
-                    assertEquals(ProbeSignalShape.SINE, classifyProbeSignalShape(circuit, circuit.probes[0], frame.channelSamples[1]))
+                    assertEquals(ProbeSignalShape.SQUARE, classifyProbeSignalShape(circuit, circuit.probes[0], frame.channelSamples[1]))
+                    assertEquals(ProbeSignalShape.SINE, classifyProbeSignalShape(circuit, circuit.probes[1], frame.channelSamples[2]))
                 }
                 "zero_crossing_detector" -> {
                     val vin = frame.metrics[1]!!
@@ -197,10 +197,14 @@ class SpiceAndDrcTest {
                     val iCap = frame.metrics[3]!!
                     val vIn = frame.metrics[4]!!
                     assertEquals(ProbeMode.CURRENT, iRes.mode)
-                    assertTrue("RLC Sine default freq should be ~2 Hz, got ${vIn.frequencyHz}", vIn.frequencyHz in 1.5..2.5)
-                    assertTrue("1V / 150Ω sine current peak should be ~6.67 mA, got ${iRes.maxV}", iRes.maxV in 0.0058..0.0074)
-                    assertTrue("Inductor branch (200Ω + 5H @ 2Hz) peak should be ~4.77 mA, got ${iInd.maxV}", iInd.maxV in 0.0038..0.0055)
-                    assertTrue("Capacitor branch (500µF @ 2Hz) peak should be ~6.28 mA, got ${iCap.maxV}", iCap.maxV in 0.0045..0.0075)
+                    assertEquals(ProbeMode.CURRENT, iInd.mode)
+                    assertEquals(ProbeMode.CURRENT, iCap.mode)
+                    assertEquals(ProbeMode.VOLTAGE, vIn.mode)
+                    assertTrue("RLC Sine default freq should be ~1 kHz, got ${vIn.frequencyHz}", vIn.frequencyHz in 900.0..1100.0)
+                    assertTrue("1V / 150Ω sine current peak should be ~6.67 mA, got ${iRes.maxV}", iRes.maxV in 0.0062..0.0071)
+                    assertTrue("1V / 150Ω sine current RMS should be ~4.71 mA, got ${iRes.rmsV}", iRes.rmsV in 0.0044..0.0050)
+                    assertTrue("Inductor branch (200Ω + 10mH @ 1kHz) peak should be ~4.77 mA, got ${iInd.maxV}", iInd.maxV in 0.0041..0.0054)
+                    assertTrue("Capacitor branch (1µF @ 1kHz) peak should be ~6.28 mA, got ${iCap.maxV}", iCap.maxV in 0.0054..0.0072)
                 }
                 "voltage_multiplier" -> {
                     val vStage1 = frame.metrics[4]!!.maxV
@@ -218,11 +222,14 @@ class SpiceAndDrcTest {
                     val iCap = frame.metrics[2]!!
                     val iInd = frame.metrics[3]!!
                     val vIn = frame.metrics[4]!!
+                    assertEquals(ProbeMode.CURRENT, iRes.mode)
                     assertEquals(ProbeMode.CURRENT, iCap.mode)
-                    assertTrue("RLC Square default freq should be ~2 Hz, got ${vIn.frequencyHz}", vIn.frequencyHz in 1.5..2.5)
-                    assertTrue("1V / 200Ω square current peak should be ~5 mA, got ${iRes.maxV}", iRes.maxV in 0.0042..0.0056)
-                    assertTrue("100Ω + 500µF capacitor spikes should hit ±8..11 mA, got max=${iCap.maxV}, min=${iCap.minV}", iCap.maxV > 0.0075 && iCap.minV < -0.0075)
-                    assertTrue("100Ω + 5H inductor ramp peak should reach ~9..10 mA, got ${iInd.maxV}", iInd.maxV in 0.008..0.011)
+                    assertEquals(ProbeMode.CURRENT, iInd.mode)
+                    assertEquals(ProbeMode.VOLTAGE, vIn.mode)
+                    assertTrue("RLC Square default freq should be ~1 kHz, got ${vIn.frequencyHz}", vIn.frequencyHz in 900.0..1100.0)
+                    assertTrue("1V / 200Ω square current peak should be ~5 mA, got ${iRes.maxV}", iRes.maxV in 0.0044..0.0056)
+                    assertTrue("100Ω + 1µF capacitor spikes should hit ±8..10.5 mA, got max=${iCap.maxV}, min=${iCap.minV}", iCap.maxV > 0.0080 && iCap.minV < -0.0080)
+                    assertTrue("100Ω + 10mH inductor ramp peak should reach ~9.5..10.2 mA, got ${iInd.maxV}", iInd.maxV in 0.0088..0.0105)
                 }
                 "dff_divider_3stage" -> {
                     val clkFreq = frame.metrics[4]!!.frequencyHz
@@ -312,6 +319,134 @@ class SpiceAndDrcTest {
                     assertTrue("ZCD pulse duty should be narrow (<25%), got ${pulse.dutyCyclePercent}%", pulse.dutyCyclePercent < 25.0)
                     assertEquals(ProbeSignalShape.SINE, classifyProbeSignalShape(circuit, circuit.probes.first { it.channelIndex == 1 }, frame.channelSamples[1]))
                     assertEquals(ProbeSignalShape.SQUARE, classifyProbeSignalShape(circuit, circuit.probes.first { it.channelIndex == 2 }, frame.channelSamples[2]))
+                }
+                "rgb_led_control" -> {
+                    val blue = frame.metrics[4]!!
+                    val green = frame.metrics[1]!!
+                    val red = frame.metrics[2]!!
+                    assertTrue("RGB stacked lanes flag must be enabled", circuit.isStackedLanes)
+                    assertTrue("Blue PWM should be ~1 kHz 0..5V, got f=${blue.frequencyHz}, max=${blue.maxV}", blue.frequencyHz in 850.0..1150.0 && blue.maxV > 4.8 && blue.minV < 0.2)
+                    assertTrue("Green PWM should be ~500 Hz 0..5V, got f=${green.frequencyHz}, max=${green.maxV}", green.frequencyHz in 420.0..580.0 && green.maxV > 4.8)
+                    assertTrue("Red PWM should be ~250 Hz 0..5V, got f=${red.frequencyHz}, max=${red.maxV}", red.frequencyHz in 200.0..300.0 && red.maxV > 4.8)
+                }
+                "window_comparator" -> {
+                    val vRefHigh = frame.metrics[2]!!
+                    val vIn = frame.metrics[4]!!
+                    val outHigh = frame.metrics[1]!!
+                    val outLow = frame.metrics[3]!!
+                    assertFalse("Window comparator uses shared Y-axis", circuit.isStackedLanes)
+                    assertTrue("Upper threshold tap should be 9.33V, got ${vRefHigh.maxV}", vRefHigh.maxV in 9.2..9.45)
+                    assertTrue("Input sine should swing ±12V @ 1kHz, got [${vIn.minV}, ${vIn.maxV}]", vIn.maxV > 11.4 && vIn.minV < -11.4)
+                    assertTrue("Upper comparator should pulse ~0..14V, got [${outHigh.minV}, ${outHigh.maxV}]", outHigh.maxV > 13.5 && outHigh.minV < 0.2)
+                    assertTrue("Lower comparator should pulse ~0..14V, got [${outLow.minV}, ${outLow.maxV}]", outLow.maxV > 13.5 && outLow.minV < 0.2)
+                }
+                "sallen_key_lowpass" -> {
+                    val vin = frame.metrics[1]!!
+                    val vout = frame.metrics[2]!!
+                    assertTrue("Noisy input should reach ~±1.1V, got [${vin.minV}, ${vin.maxV}]", vin.maxV in 1.0..1.18 && vin.minV in -1.18..-1.0)
+                    assertTrue("Filtered 644 Hz output should be attenuated smoothly (<0.95V), got max=${vout.maxV}", vout.maxV in 0.65..0.95)
+                }
+                "summing_amplifier" -> {
+                    val v50 = frame.metrics[4]!!
+                    val v100 = frame.metrics[1]!!
+                    val v200 = frame.metrics[3]!!
+                    val vSum = frame.metrics[2]!!
+                    assertTrue("Summing amp uses stacked lanes", circuit.isStackedLanes)
+                    assertTrue("50 Hz channel should be ±2.2V, got ${v50.maxV}", v50.maxV in 2.05..2.35)
+                    assertTrue("100 Hz channel should be ±2.2V, got ${v100.maxV}", v100.maxV in 2.05..2.35)
+                    assertTrue("200 Hz channel should be ±2.2V, got ${v200.maxV}", v200.maxV in 2.05..2.35)
+                    assertTrue("Summed output should peak ~4.7..5.1V, got max=${vSum.maxV}, rms=${vSum.rmsV}", vSum.maxV in 4.5..5.2 && vSum.rmsV in 2.4..3.0)
+                }
+                "instrumentation_amplifier" -> {
+                    val v2 = frame.metrics[1]!!
+                    val v1 = frame.metrics[3]!!
+                    val vOut = frame.metrics[2]!!
+                    assertTrue("INA V2 should be ±1V, got ${v2.maxV}", v2.maxV in 0.92..1.08)
+                    assertTrue("INA V1 should be ±3V, got ${v1.maxV}", v1.maxV in 2.85..3.15)
+                    assertTrue("INA differential 5x output should be ±10V, got [${vOut.minV}, ${vOut.maxV}]", vOut.maxV in 9.5..10.5 && vOut.minV in -10.5..-9.5)
+                }
+                "psk_mod_demod" -> {
+                    val vData = frame.metrics[4]!!
+                    val vDemod = frame.metrics[1]!!
+                    val vSync = frame.metrics[3]!!
+                    val vBpsk = frame.metrics[2]!!
+                    assertTrue("PSK uses stacked lanes", circuit.isStackedLanes)
+                    assertTrue("PSK data should toggle 0..10V, got [${vData.minV}, ${vData.maxV}]", vData.maxV > 9.5 && vData.minV < 0.5)
+                    assertTrue("PSK carrier should swing ±5V, got Vpp=${vBpsk.peakToPeakV}", vBpsk.peakToPeakV > 8.5)
+                    assertTrue("PSK sync sum must burst during mark & mute during space, Vpp=${vSync.peakToPeakV}", vSync.peakToPeakV > 12.0)
+                    assertTrue("PSK demodulated output must recover positive pulse > 5V, got max=${vDemod.maxV}, min=${vDemod.minV}", vDemod.maxV > 5.0 && vDemod.minV < 0.8)
+                }
+                "bjt_amplifier" -> {
+                    val vin = frame.metrics[1]!!
+                    val vout = frame.metrics[2]!!
+                    assertFalse("BJT Amplifier uses shared Y-axis", circuit.isStackedLanes)
+                    assertTrue("Vin should be ±1V @ 100 Hz, got max=${vin.maxV}, min=${vin.minV}, f=${vin.frequencyHz}", vin.maxV in 0.95..1.05 && vin.minV in -1.05..-0.95 && vin.frequencyHz in 90.0..110.0)
+                    assertTrue("BJT Vout should amplify to ~±2.0..2.6V centered at 0V, got [${vout.minV}, ${vout.maxV}]", vout.maxV in 1.9..2.6 && vout.minV in -2.6..-1.9 && kotlin.math.abs(vout.maxV + vout.minV) < 0.25)
+                    // Verify 180-degree inverting phase between Vin and Vout
+                    val s1 = frame.channelSamples[1]!!
+                    val s2 = frame.channelSamples[2]!!
+                    val dotProd = s1.indices.sumOf { s1[it] * s2[it] }
+                    assertTrue("Common-emitter BJT output must be inverted (negative correlation), dot=$dotProd", dotProd < -50.0)
+                    assertEquals(ProbeSignalShape.SINE, classifyProbeSignalShape(circuit, circuit.probes[0], s1))
+                    assertEquals(ProbeSignalShape.SINE, classifyProbeSignalShape(circuit, circuit.probes[1], s2))
+                }
+                "voltage_doubler" -> {
+                    val vin = frame.metrics[1]!!
+                    val vout = frame.metrics[2]!!
+                    assertFalse("Voltage Doubler uses shared Y-axis", circuit.isStackedLanes)
+                    assertTrue("Vin should be ±10V @ 100 Hz, got [${vin.minV}, ${vin.maxV}] f=${vin.frequencyHz}", vin.maxV in 9.5..10.5 && vin.minV in -10.5..-9.5 && vin.frequencyHz in 90.0..110.0)
+                    assertTrue("Doubled Vout should ramp from ~0V to >17.5V, got min=${vout.minV}, max=${vout.maxV}", vout.minV < 1.5 && vout.maxV in 17.5..19.5)
+                    assertTrue("Doubled Vout final steady DC should exceed 18.0V, got ${vout.currentV}", vout.currentV in 17.8..19.5)
+                }
+                "boost_converter" -> {
+                    val vpwm = frame.metrics[4]!!
+                    val vdc = frame.metrics[1]!!
+                    val vout = frame.metrics[2]!!
+                    assertFalse("Boost converter uses shared Y-axis", circuit.isStackedLanes)
+                    assertTrue("PWM gate should switch 0..10V @ 50 kHz, got [${vpwm.minV}, ${vpwm.maxV}] f=${vpwm.frequencyHz}", vpwm.maxV > 9.8 && vpwm.minV < 0.2 && vpwm.frequencyHz in 47e3..53e3)
+                    assertTrue("Input DC should be 5V, got [${vdc.minV}, ${vdc.maxV}]", vdc.minV in 4.95..5.05 && vdc.maxV in 4.95..5.05)
+                    assertTrue("Boost Vout should start near 4.3-4.5V and step up past 11V, got min=${vout.minV}, max=${vout.maxV}", vout.minV in 4.1..4.7 && vout.maxV in 11.0..16.0)
+                    assertEquals(ProbeSignalShape.SQUARE, classifyProbeSignalShape(circuit, circuit.probes.first { it.channelIndex == 4 }, frame.channelSamples[4]))
+                    assertEquals(ProbeSignalShape.DC, classifyProbeSignalShape(circuit, circuit.probes.first { it.channelIndex == 1 }, frame.channelSamples[1]))
+                    assertEquals(ProbeSignalShape.DC, classifyProbeSignalShape(circuit, circuit.probes.first { it.channelIndex == 2 }, frame.channelSamples[2]))
+                }
+                "pwm_generator" -> {
+                    val vmod = frame.metrics[1]!!
+                    val vpwm = frame.metrics[2]!!
+                    assertFalse("PWM Generator uses shared Y-axis", circuit.isStackedLanes)
+                    assertTrue("Mod sine should swing 2.5..5.0V, got min=${vmod.minV}, max=${vmod.maxV}", vmod.minV in 2.45..2.60 && vmod.maxV in 4.90..5.05)
+                    assertTrue("PWM output should toggle 0..5V, got [${vpwm.minV}, ${vpwm.maxV}]", vpwm.maxV > 4.8 && vpwm.minV < 0.2)
+                    val s2 = frame.channelSamples[2]!!
+                    val firstQuarterHigh = (0 until 100).count { s2[it] > 2.5 }
+                    val crestQuarterHigh = (250 until 350).count { s2[it] > 2.5 }
+                    assertTrue("PWM duty must widen near sine crest: start=$firstQuarterHigh, crest=$crestQuarterHigh", crestQuarterHigh > firstQuarterHigh + 25)
+
+                    fun analyzePwm(samples: DoubleArray): Pair<Int, Int> {
+                        var fallingEdges = 0
+                        var curHighRun = 0
+                        var maxHighRun = 0
+                        for (idx in samples.indices) {
+                            if (samples[idx] > 2.5) {
+                                curHighRun++
+                                if (curHighRun > maxHighRun) maxHighRun = curHighRun
+                            } else {
+                                if (idx > 0 && samples[idx - 1] > 2.5) fallingEdges++
+                                curHighRun = 0
+                            }
+                        }
+                        return fallingEdges to maxHighRun
+                    }
+
+                    val (edges0, maxHigh0) = analyzePwm(s2)
+                    assertTrue("PWM window should preserve narrow notches (>=15 pulses), got edges=$edges0, maxHighRun=$maxHigh0", edges0 >= 15 && maxHigh0 <= 65)
+
+                    // Also advance live simulation to verify scrolling phase shifts don't drop narrow notches
+                    var liveFrame = frame
+                    repeat(5) {
+                        liveFrame = engine.stepSimulation(circuit, circuit.defaultTimePerDivSec, isRunning = true)!!
+                        val (liveEdges, liveMaxHigh) = analyzePwm(liveFrame.channelSamples[2]!!)
+                        assertTrue("Live PWM must not collapse into wide flat HIGH plateau: edges=$liveEdges, maxHighRun=$liveMaxHigh", liveEdges >= 14 && liveMaxHigh <= 75)
+                    }
                 }
             }
 
@@ -649,6 +784,7 @@ class SpiceAndDrcTest {
             badgeBottom = cMap["badgeBottom"].toString(),
             defaultTimePerDivSec = (cMap["defaultTimePerDivSec"] as Number).toDouble(),
             isDigitalTimeline = (cMap["isDigitalTimeline"] as? Boolean) ?: false,
+            isStackedLanes = (cMap["isStackedLanes"] as? Boolean) ?: false,
             components = comps,
             wires = wires,
             probes = probes

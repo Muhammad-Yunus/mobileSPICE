@@ -21,6 +21,7 @@ enum class ComponentType(
     VOLTAGE_PULSE("Clock / Pulse", "CLK", "V", listOf("pos", "neg")),
     DIODE("Diode (1N4148)", "D", "D", listOf("anode", "cathode")),
     LED("LED", "LED", "D", listOf("anode", "cathode")),
+    RGB_LED("RGB LED", "RGB", "D", listOf("cathode", "red", "green", "blue")),
     NPN_BJT("NPN Transistor", "NPN", "Q", listOf("collector", "base", "emitter")),
     NMOS("NMOS FET", "NMOS", "M", listOf("drain", "gate", "source")),
     OPAMP("Op-Amp", "OPA", "U", listOf("nonInv", "inv", "out")),
@@ -73,6 +74,12 @@ data class CircuitComponent(
             ComponentType.LED -> mapOf(
                 type.pins[0] to (-2 to 0),
                 type.pins[1] to (2 to 0)
+            )
+            ComponentType.RGB_LED -> mapOf(
+                "cathode" to (-2 to 0),
+                "red" to (2 to -1),
+                "green" to (2 to 0),
+                "blue" to (2 to 1)
             )
             ComponentType.SWITCH_SPST -> mapOf(
                 "p1" to (-1 to 0),
@@ -268,6 +275,7 @@ data class CircuitDefinition(
     val badgeBottom: String,
     val defaultTimePerDivSec: Double,
     val isDigitalTimeline: Boolean = false,
+    val isStackedLanes: Boolean = false,
     val components: List<CircuitComponent>,
     val wires: List<WireSegment>,
     val probes: List<ProbeChannel>,

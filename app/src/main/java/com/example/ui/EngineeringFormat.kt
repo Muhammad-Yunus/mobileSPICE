@@ -94,7 +94,14 @@ object EngineeringFormat {
         return when {
             sec < 1e-6 -> String.format(Locale.US, "%.0f ns/div", sec * 1e9)
             sec < 1e-3 -> String.format(Locale.US, "%.0f µs/div", sec * 1e6)
-            sec < 1.0 -> String.format(Locale.US, "%.0f ms/div", sec * 1000.0)
+            sec < 1.0 -> {
+                val ms = sec * 1000.0
+                if (ms < 10.0 && abs(ms - kotlin.math.round(ms)) >= 0.05) {
+                    String.format(Locale.US, "%.1f ms/div", ms)
+                } else {
+                    String.format(Locale.US, "%.0f ms/div", ms)
+                }
+            }
             else -> String.format(Locale.US, "%.1f s/div", sec).replace(".0 s/div", " s/div")
         }
     }

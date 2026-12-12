@@ -723,6 +723,9 @@ object OrthogonalWireRouter {
                 interior.add(transform(-3, 0))
                 interior.add(transform(3, 0))
             }
+            ComponentType.RGB_LED -> {
+                addRect(-1, 1, -1, 1)
+            }
             ComponentType.VOLTAGE_DC,
             ComponentType.VOLTAGE_AC,
             ComponentType.VOLTAGE_PULSE,
@@ -836,6 +839,7 @@ object OrthogonalWireRouter {
             ComponentType.LOGIC_OR,
             ComponentType.LOGIC_XOR,
             ComponentType.LOGIC_NOT -> if (pinName == "out") (-1 to 0) else (1 to 0)
+            ComponentType.RGB_LED -> if (pinName == "cathode") (1 to 0) else (-1 to 0)
             ComponentType.DFF -> if (pinName == "q" || pinName == "qbar") (-1 to 0) else (1 to 0)
             ComponentType.ADC_4BIT -> if (pinName == "in" || pinName == "clock") (1 to 0) else (-1 to 0)
             ComponentType.DAC_4BIT -> if (pinName == "out") (-1 to 0) else (1 to 0)

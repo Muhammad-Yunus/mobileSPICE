@@ -29,7 +29,7 @@ class ExampleRobolectricTest {
   fun `androidsvg parses and renders all built-in schematics cleanly`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val circuits = CircuitJsonRegistry.loadBuiltInCircuits(context)
-    assertEquals(18, circuits.size)
+    assertEquals(28, circuits.size)
     val bmp = Bitmap.createBitmap(400, 300, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
     for (circuit in circuits) {

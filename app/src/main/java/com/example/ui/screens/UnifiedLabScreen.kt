@@ -122,6 +122,7 @@ fun UnifiedLabScreen(
                 probes = circuit.probes,
                 focusedChannelIndex = state.focusedChannelIndex,
                 isDigitalTimeline = circuit.isDigitalTimeline,
+                isStackedLanes = circuit.isStackedLanes,
                 cursorNormX = state.cursorNormX,
                 onCursorChange = onCursorChange,
                 modifier = Modifier.fillMaxSize()

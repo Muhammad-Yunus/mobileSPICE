@@ -104,7 +104,7 @@ fun SchematicCanvas(
             withFrameNanos { frameNs ->
                 if (lastNs != 0L) {
                     val dtSec = ((frameNs - lastNs).coerceIn(0L, 100_000_000L)) / 1_000_000_000f
-                    flowPhase = (flowPhase + dtSec * 0.95f) % 1f
+                    flowPhase = (flowPhase + dtSec * 0.48f) % 1f
                 }
                 lastNs = frameNs
             }
